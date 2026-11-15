@@ -10,5 +10,6 @@
   "limiarAlerta": 50,
   "limiarAlto": 100,
   "multiplicadorAcessoRede": 1.5,
-  "multiplicadorTriade": 2.0
+  "multiplicadorTriade": 2,
+  "fatorManual": 0.5
 }

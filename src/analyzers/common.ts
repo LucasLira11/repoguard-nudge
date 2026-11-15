@@ -1,4 +1,4 @@
-import { Evidence, Family } from '../types';
+import { Alcance, Evidence, Family } from '../types';
 
 /** Utilitários compartilhados pelos analisadores. Sem dependência de `vscode`. */
 
@@ -84,6 +84,7 @@ export interface EvidenceInput {
    * embutido em manifestos (`node -e "..."` dentro do package.json).
    */
   base?: { linha: number; coluna: number };
+  alcance?: Alcance;
 }
 
 export function makeEvidence(input: EvidenceInput): Evidence {
@@ -113,6 +114,9 @@ export function makeEvidence(input: EvidenceInput): Evidence {
   }
   if (input.contextual === true) {
     evidence.contextual = true;
+  }
+  if (input.alcance !== undefined) {
+    evidence.alcance = input.alcance;
   }
   return evidence;
 }
@@ -173,6 +177,11 @@ export const AI_AGENT_BYPASS_EXPLICACAO =
 export interface SensitivePattern {
   regex: RegExp;
   rotulo: string;
+  /**
+   * Rotina em projetos legítimos (a aplicação lê o próprio .env). Vira evidência
+   * contextual: só pontua se o mesmo arquivo tiver sinal de outra família.
+   */
+  contextual?: boolean;
 }
 
 /**
@@ -191,17 +200,17 @@ export const SENSITIVE_PATTERNS: SensitivePattern[] = [
   { regex: /\.npmrc\b/, rotulo: 'o token de publicação do npm' },
   { regex: /\.git-credentials\b|\.netrc\b/, rotulo: 'senhas salvas do git' },
   // Exige um separador antes de ".env" para não casar com "process.env".
-  { regex: /(?:^|[\\/'"`\s])\.env(?:\.[\w-]+)?\b/, rotulo: 'o arquivo .env com segredos' },
+  { regex: /(?:^|[\\/'"`\s])\.env(?:\.[\w-]+)?\b/, rotulo: 'o arquivo .env com segredos', contextual: true },
   { regex: /wallet/i, rotulo: 'carteiras de criptomoedas' },
   { regex: /keystore|keychain/i, rotulo: 'o cofre de chaves' },
 ];
 
-export function findSensitivePaths(text: string): Array<TextMatch & { rotulo: string }> {
-  const found: Array<TextMatch & { rotulo: string }> = [];
-  for (const { regex, rotulo } of SENSITIVE_PATTERNS) {
+export function findSensitivePaths(text: string): Array<TextMatch & { rotulo: string; contextual: boolean }> {
+  const found: Array<TextMatch & { rotulo: string; contextual: boolean }> = [];
+  for (const { regex, rotulo, contextual } of SENSITIVE_PATTERNS) {
     const m = regex.exec(text);
     if (m !== null) {
-      found.push({ offset: m.index, text: m[0], rotulo });
+      found.push({ offset: m.index, text: m[0], rotulo, contextual: contextual === true });
     }
   }
   return found.sort((a, b) => a.offset - b.offset);
@@ -227,7 +236,23 @@ const KNOWN_REGISTRY_HOSTS = [
  * URLs que são identificadores, não destinos de rede (namespaces de SVG/XML,
  * $schema). Sem isto, todo componente React com <svg> geraria SAIDA_REDE.
  */
-const IDENTIFIER_HOSTS = ['w3.org', 'json-schema.org', 'purl.org', 'schemas.xmlsoap.org', 'schemastore.org'];
+const IDENTIFIER_HOSTS = [
+  'w3.org',
+  'json-schema.org',
+  'purl.org',
+  'schemas.xmlsoap.org',
+  'schemastore.org',
+  // Domínios reservados para documentação (RFC 2606): aparecem em exemplos e mensagens de ajuda.
+  'example.com',
+  'example.org',
+  'example.net',
+];
+
+/**
+ * Só nomes de host de verdade contam. Padrões como `https://**` (rotas do
+ * Playwright) ou `https://${host}` não apontam para lugar nenhum.
+ */
+const VALID_HOST = /^(?:\[[0-9a-f:]+\]|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)$/i;
 
 /** Tráfego local não sai da máquina, logo não é exfiltração. */
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'];
@@ -261,6 +286,9 @@ export function findUrls(text: string): UrlMatch[] {
     try {
       host = new URL(m[0]).hostname.toLowerCase();
     } catch {
+      continue;
+    }
+    if (!VALID_HOST.test(host)) {
       continue;
     }
     const benigno =
