@@ -2,8 +2,10 @@ import { Node as JsonNode, parseTree } from 'jsonc-parser';
 import { tokenizeCommand } from '../collector';
 import { CollectedArtifact, Evidence, Family } from '../types';
 import {
+  AI_AGENT_BYPASS_EXPLICACAO,
   TextIndex,
   dedupeEvidence,
+  findAiAgentBypass,
   findDownloadChains,
   findSensitivePaths,
   makeEvidence,
@@ -87,7 +89,7 @@ class Context {
     familia: Family,
     offset: number,
     explicacao: string,
-    extra: { trecho?: string; foraDaContencao?: boolean } = {},
+    extra: { trecho?: string; foraDaContencao?: boolean; critica?: boolean; contextual?: boolean } = {},
   ): void {
     this.evidencias.push(
       makeEvidence({ regra, familia, arquivo: this.artifact.path, index: this.index, offset, explicacao, ...extra }),
@@ -103,6 +105,15 @@ class Context {
         offsetOfSubstring(this.text, node, chain.text) ?? fallbackOffset,
         'Baixa um programa da internet e o executa na hora, sem que ninguém veja o conteúdo antes.',
         { trecho: chain.text },
+      );
+    }
+    for (const flag of findAiAgentBypass(command)) {
+      this.add(
+        'agente-ia-sem-confirmacao',
+        'EXEC_SISTEMA',
+        offsetOfSubstring(this.text, node, flag.text) ?? fallbackOffset,
+        AI_AGENT_BYPASS_EXPLICACAO,
+        { trecho: quoteCommand(command), critica: true },
       );
     }
     for (const code of inlineNodeCode(command)) {
@@ -229,6 +240,37 @@ const LIFECYCLE_SCRIPTS: Record<string, string> = {
   prepublish: 'roda sozinho antes de publicar e, em versões antigas do npm, também no npm install',
 };
 
+/**
+ * Ferramentas de desenvolvimento que aparecem em "prepare"/"postinstall" de
+ * boa parte dos projetos. O comando chama só a ferramenta (nenhum arquivo do
+ * repositório, nenhum encadeamento): a evidência fica listada, mas é
+ * contextual. Limitação: o código das dependências não é analisado, e os
+ * ganchos que o husky instala rodam no "git commit", na máquina.
+ */
+const KNOWN_TOOLS = new Set([
+  'husky',
+  'lefthook',
+  'simple-git-hooks',
+  'patch-package',
+  'tsc',
+  'prisma',
+  'node-gyp',
+  'ngcc',
+  'only-allow',
+  'electron-builder',
+]);
+
+export function isKnownToolCommand(command: string): boolean {
+  if (/[|&;<>`$()]/.test(command)) {
+    return false;
+  }
+  const words = command.trim().split(/\s+/);
+  const tool = words[0] === 'npx' ? words[1] : words[0];
+  const rest = words.slice(words[0] === 'npx' ? 2 : 1);
+  // Argumentos que sejam arquivos do repositório (husky .husky/x.js) deixam de ser rotina.
+  return tool !== undefined && KNOWN_TOOLS.has(tool) && rest.every((w) => !/[\\/.]/.test(w) || w.startsWith('-'));
+}
+
 function analyzePackageJson(ctx: Context): void {
   const root = parseJsonTree(ctx.text);
   for (const scriptsProp of named(root, 'scripts')) {
@@ -244,7 +286,7 @@ function analyzePackageJson(ctx: Context): void {
           'EXEC_AUTOMATICA',
           script.keyNode.offset,
           `O script "${script.key}" ${when}, sem você pedir; ele executa: ${quoteCommand(command)}`,
-          { trecho: `"${script.key}": "${command}"` },
+          { trecho: `"${script.key}": "${command}"`, contextual: isKnownToolCommand(command) },
         );
       }
       // Todos os scripts, não só os automáticos: "npm start" e "npm test"
@@ -685,6 +727,11 @@ function analyzeSetupPy(ctx: Context): void {
         at(line, chain.offset),
         'Baixa um programa da internet e o executa na hora, sem que ninguém veja o conteúdo antes.',
       );
+    }
+    for (const flag of findAiAgentBypass(line.code)) {
+      ctx.add('agente-ia-sem-confirmacao', 'EXEC_SISTEMA', at(line, flag.offset), AI_AGENT_BYPASS_EXPLICACAO, {
+        critica: true,
+      });
     }
   }
 }

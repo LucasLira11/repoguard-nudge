@@ -1,0 +1,9 @@
+{
+  "name": "desafio-fila-de-mensagens",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: abra no Dev Container e implemente o consumidor.",
+  "scripts": {
+    "start": "node consumidor.js"
+  }
+}

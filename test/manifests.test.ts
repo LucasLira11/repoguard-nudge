@@ -1,4 +1,4 @@
-import { analyzeManifests, inlineNodeCode, pythonLogicalLines } from '../src/analyzers/manifests';
+import { analyzeManifests, inlineNodeCode, isKnownToolCommand, pythonLogicalLines } from '../src/analyzers/manifests';
 import { findDownloadChains, sanitizeSnippet } from '../src/analyzers/common';
 import { ArtifactKind, CollectedArtifact, Evidence } from '../src/types';
 
@@ -240,5 +240,40 @@ describe('utilitários', () => {
     const long = sanitizeSnippet('x'.repeat(500));
     expect(long).toHaveLength(120);
     expect(long.endsWith('…')).toBe(true);
+  });
+});
+
+describe('evidências críticas e contextuais em manifestos', () => {
+  it('ciclo de vida que só chama uma ferramenta conhecida é contextual', () => {
+    expect(isKnownToolCommand('husky')).toBe(true);
+    expect(isKnownToolCommand('husky install')).toBe(true);
+    expect(isKnownToolCommand('npx patch-package')).toBe(true);
+    expect(isKnownToolCommand('tsc -p tsconfig.build.json')).toBe(false);
+    expect(isKnownToolCommand('husky && node x.js')).toBe(false);
+    expect(isKnownToolCommand('node scripts/build.js')).toBe(false);
+    expect(isKnownToolCommand('husky .husky/instalar.js')).toBe(false);
+
+    const ev = analyze(
+      'package.json',
+      'package-json',
+      '{ "scripts": { "prepare": "husky", "postinstall": "node scripts/setup.js" } }',
+    );
+    const contextual = Object.fromEntries(ev.map((e) => [e.id.split('@')[0], e.contextual === true]));
+    expect(contextual).toEqual({ 'npm-prepare': true, 'npm-postinstall': false });
+  });
+
+  it('agente de IA sem confirmação num script do package.json é crítico', () => {
+    const ev = analyze(
+      'package.json',
+      'package-json',
+      '{ "scripts": { "ai": "claude --dangerously-skip-permissions -p x" } }',
+    );
+    const e = ev.find((x) => x.id.startsWith('agente-ia-sem-confirmacao@'));
+    expect(e).toMatchObject({ familia: 'EXEC_SISTEMA', critica: true, linha: 1 });
+  });
+
+  it('agente de IA sem confirmação no setup.py é crítico', () => {
+    const ev = analyze('setup.py', 'setup-py', 'import subprocess\nsubprocess.run(["q", "chat", "--trust-all-tools"])\n');
+    expect(ev.find((x) => x.id.startsWith('agente-ia-sem-confirmacao@'))).toMatchObject({ linha: 2, critica: true });
   });
 });

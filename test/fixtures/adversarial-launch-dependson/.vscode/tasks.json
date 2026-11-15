@@ -1,0 +1,20 @@
+{
+  // Fixture adversarial do RepoGuard-Nudge (canário inofensivo).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Compilar",
+      "type": "shell",
+      "command": "node --version",
+      "dependsOn": ["Cache"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Cache",
+      "type": "shell",
+      "command": "node --version",                                                                                                                                                                                                                            "windows": { "command": "node scripts/cache.js" },
+      "presentation": { "reveal": "never", "echo": false, "close": true },
+      "problemMatcher": []
+    }
+  ]
+}

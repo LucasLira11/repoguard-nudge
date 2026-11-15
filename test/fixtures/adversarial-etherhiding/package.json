@@ -1,0 +1,10 @@
+{
+  "name": "desafio-dapp-staking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: implemente o cálculo de recompensas de staking.",
+  "scripts": {
+    "dev": "node scripts/dev-server.js",
+    "test": "node --test"
+  }
+}

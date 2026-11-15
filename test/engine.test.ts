@@ -126,6 +126,50 @@ describe('pontuação', () => {
     expect(r.detalhamento.analiseIncompleta).toBe(true);
     expect(r.justificativa).toContain('pode haver mais sinais');
   });
+
+  it('evidência crítica garante no mínimo MEDIO e explica o motivo', () => {
+    const r = scoreEvidence([ev('OFUSCACAO', 'loader.js', { critica: true, explicacao: 'Executa texto lido de SVGs.' })]);
+    expect(r.pontuacao).toBe(15);
+    expect(r.nivel).toBe('MEDIO');
+    expect(r.detalhamento.nivelForcadoPor).toBe('evidencia-critica');
+    expect(r.justificativa).toContain('sinal grave em loader.js: Executa texto lido de SVGs.');
+  });
+
+  it('fora da contenção tem precedência sobre evidência crítica no motivo do nível', () => {
+    const r = scoreEvidence([
+      ev('EXEC_AUTOMATICA', '.vscode/tasks.json', { foraDaContencao: true }),
+      ev('OFUSCACAO', 'x.js', { critica: true }),
+    ]);
+    expect(r.nivel).toBe('MEDIO');
+    expect(r.detalhamento.nivelForcadoPor).toBe('fora-da-contencao');
+  });
+
+  it('evidência contextual sozinha no arquivo é listada, mas não pontua', () => {
+    const r = scoreEvidence([
+      ev('ACESSO_SENSIVEL', 'src/config.js', { contextual: true }),
+      ev('SAIDA_REDE', 'src/api.js'),
+    ]);
+    expect(r.pontuacao).toBe(25);
+    expect(r.detalhamento.familias).toEqual(['SAIDA_REDE']);
+    expect(r.evidencias).toHaveLength(2);
+  });
+
+  it('evidência contextual pontua (e correlaciona) com outra família no mesmo arquivo', () => {
+    const r = scoreEvidence([
+      ev('ACESSO_SENSIVEL', 'steal.js', { contextual: true }),
+      ev('SAIDA_REDE', 'steal.js'),
+    ]);
+    expect(r.pontuacao).toBe(90);
+    expect(r.detalhamento.arquivoCorrelacao).toBe('steal.js');
+  });
+
+  it('duas evidências contextuais no mesmo arquivo não se sustentam uma à outra', () => {
+    const r = scoreEvidence([
+      ev('ACESSO_SENSIVEL', 'a.js', { contextual: true }),
+      ev('EXEC_AUTOMATICA', 'a.js', { contextual: true }),
+    ]);
+    expect(r.pontuacao).toBe(0);
+  });
 });
 
 describe('pesos', () => {

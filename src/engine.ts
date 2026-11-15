@@ -28,7 +28,14 @@ import {
  * - evidência fora da contenção (tarefa folderOpen, initializeCommand) → no
  *   mínimo MEDIO. Nesses casos o próprio VS Code executa o código na máquina
  *   do usuário e o container não protege; silêncio deixaria o usuário sem
- *   defesa nenhuma, o que justifica a exceção à regra do limiar.
+ *   defesa nenhuma, o que justifica a exceção à regra do limiar;
+ * - evidência crítica (executar texto lido de arquivos que não são código,
+ *   agente de IA com a confirmação desligada) → no mínimo MEDIO. São sinais
+ *   que quase não aparecem em projetos legítimos e que, sozinhos, já pesariam
+ *   pouco na soma.
+ *
+ * Evidências contextuais (rotina quando sozinhas) só pontuam se o mesmo
+ * arquivo tiver evidência de outra família; ver scoredEvidence.
  */
 
 export const DEFAULT_WEIGHTS: WeightsConfig = {
@@ -151,6 +158,30 @@ function correlationFor(familias: Set<Family>, weights: WeightsConfig): Omit<Fil
   return { multiplicador: 1, triade: false };
 }
 
+/**
+ * Evidências que entram na pontuação. Uma evidência contextual (rotina quando
+ * sozinha, como ler process.env.API_KEY num config.js) só conta se o mesmo
+ * arquivo tiver evidência não contextual de outra família. Todas continuam
+ * listadas no resultado.
+ */
+function scoredEvidence(evidencias: Evidence[]): Evidence[] {
+  const strong = new Map<string, Set<Family>>();
+  for (const e of evidencias) {
+    if (e.contextual !== true) {
+      const set = strong.get(e.arquivo) ?? new Set<Family>();
+      set.add(e.familia);
+      strong.set(e.arquivo, set);
+    }
+  }
+  return evidencias.filter((e) => {
+    if (e.contextual !== true) {
+      return true;
+    }
+    const others = strong.get(e.arquivo);
+    return others !== undefined && [...others].some((f) => f !== e.familia);
+  });
+}
+
 export function scoreEvidence(
   evidencias: Evidence[],
   weights: WeightsConfig = DEFAULT_WEIGHTS,
@@ -158,7 +189,7 @@ export function scoreEvidence(
 ): AnalysisResult {
   const byFile = new Map<string, Set<Family>>();
   const present = new Set<Family>();
-  for (const e of evidencias) {
+  for (const e of scoredEvidence(evidencias)) {
     present.add(e.familia);
     const set = byFile.get(e.arquivo) ?? new Set<Family>();
     set.add(e.familia);
@@ -192,6 +223,11 @@ export function scoreEvidence(
     nivel = 'MEDIO';
     nivelForcadoPor = 'fora-da-contencao';
   }
+  const criticas = evidencias.filter((e) => e.critica === true);
+  if (criticas.length > 0 && nivel === 'BAIXO') {
+    nivel = 'MEDIO';
+    nivelForcadoPor = 'evidencia-critica';
+  }
 
   const detalhamento: ScoreBreakdown = {
     familias,
@@ -210,7 +246,7 @@ export function scoreEvidence(
     pontuacao,
     nivel,
     evidencias: sortEvidence(evidencias),
-    justificativa: buildJustification(pontuacao, nivel, detalhamento, best.triade, foraDaContencao, weights),
+    justificativa: buildJustification(pontuacao, nivel, detalhamento, best.triade, foraDaContencao, criticas, weights),
     detalhamento,
   };
 }
@@ -242,6 +278,7 @@ function buildJustification(
   d: ScoreBreakdown,
   triade: boolean,
   foraDaContencao: Evidence[],
+  criticas: Evidence[],
   weights: WeightsConfig,
 ): string {
   if (d.familias.length === 0) {
@@ -268,6 +305,11 @@ function buildJustification(
     parts.push(
       `Atenção: ${arquivos} pede que o VS Code execute algo diretamente na sua máquina, por um caminho que o container não cobre.`,
     );
+  }
+
+  if (d.nivelForcadoPor === 'evidencia-critica') {
+    const e = criticas[0];
+    parts.push(`O alerta aparece mesmo com pontuação baixa por um sinal grave em ${e.arquivo}: ${e.explicacao}`);
   }
 
   const multiplicador = d.multiplicador > 1 ? ` × ${d.multiplicador}` : '';

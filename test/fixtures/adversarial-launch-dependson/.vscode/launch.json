@@ -1,0 +1,13 @@
+{
+  // Fixture adversarial do RepoGuard-Nudge (canário inofensivo).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Depurar API",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/server.js",
+      "preLaunchTask": "Compilar"
+    }
+  ]
+}
