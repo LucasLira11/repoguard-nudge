@@ -26,7 +26,7 @@ npm run compile
 npm test
 ```
 
-O esperado é 148 testes aprovados e 3 pulados:
+O esperado é 166 testes aprovados e 3 pulados:
 - os dois testes de link simbólico de arquivo, que exigem privilégio no Windows;
 - a integração com Docker real, que só roda com `REPOGUARD_DOCKER_IT=1`.
 
@@ -199,6 +199,23 @@ src/
 └── hostActivity.ts     observa terminal, tarefas e depurador
 ```
 
+### Calibragem contra falsos positivos
+
+Alertar em projetos legítimos traria de volta a habituação que a ferramenta combate. Por isso a pontuação considera **quando** e **com que força** cada sinal aparece:
+
+| Alcance do código | Exemplos | Peso |
+|---|---|---|
+| Automático | `postinstall`, `prepare`, tarefa `folderOpen`, comandos do devcontainer, `setup.py` | cheio |
+| Execução | `dev`, `start`, `build`, `test`, `serve`, `preview` e o que eles chamarem | cheio |
+| Manual | `seed`, `db:push`, `release`, `deploy` e qualquer outro script | metade (`fatorManual`), sem correlação |
+
+- O alcance é herdado por `npm run`, `pnpm`, `yarn` e `bun`: se o `postinstall` chama `npm run montar`, o "montar" também é automático. Esconder o código atrás de outro script não reduz o peso.
+- **Sinais fracos** contam pela metade fora de correlação: ler uma variável de ambiente específica (`process.env.API_KEY`) e citar o `.env` do próprio projeto. Ler `~/.ssh`, `~/.aws` ou carteiras e despejar todas as variáveis de ambiente continuam sendo sinais fortes. Ler um token e enviá-lo pela rede no mesmo arquivo continua gerando alerta.
+- Arquivos de segredos (`.env*`, chaves, certificados, `.npmrc`) **nunca são lidos**, mesmo quando um comando os cita (`node --env-file=.env.local ...`).
+- URLs com curinga ou modelo (`https://**`, `https://${host}`) e domínios de exemplo (`example.com`) não contam como saída de rede.
+
+Nos 8 projetos reais testados na máquina de desenvolvimento, os alertas caíram de 4 para 0 com essa calibragem, e as fixtures maliciosas continuaram em nível ALTO.
+
 ### Decisões de segurança
 
 - **Nenhum módulo de análise executa nada.** Só `container.ts` importa `child_process`, e um teste falha se isso mudar.
@@ -219,6 +236,8 @@ src/
 - **Exceção ao silêncio:** uma evidência que roda fora do container (tarefa `folderOpen`, `initializeCommand`) garante no mínimo o nível MÉDIO, porque ali a contenção não protege.
 
 ### Limitações conhecidas
+
+- **Scripts com nomes não convencionais:** um desafio falso cujo README mande rodar `npm run setup` tem esse script classificado como manual, com peso reduzido. O README não é usado na classificação porque READMEs bem documentados listam todos os scripts e trouxeram de volta os falsos positivos. O container protege igual nesse caso.
 
 - **Dependências fora da pasta real:** o `node_modules` existe só na cópia isolada, então o autocompletar do VS Code não vê os tipos das bibliotecas. Arquivos apagados no projeto continuam na cópia até ela ser recriada.
 - **Edições durante um comando longo:** com um comando ainda rodando no sandbox (ex.: `npm start`), as edições só são enviadas no próximo comando depois que ele terminar.

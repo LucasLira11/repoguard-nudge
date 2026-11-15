@@ -1,5 +1,6 @@
 import { Node as JsonNode, parseTree } from 'jsonc-parser';
 import { tokenizeCommand } from '../collector';
+import { Alcance, scriptAlcances } from '../reach';
 import { CollectedArtifact, Evidence, Family } from '../types';
 import {
   TextIndex,
@@ -26,6 +27,8 @@ export interface InlineScript {
   codigo: string;
   linha: number;
   coluna: number;
+  /** Momento em que o comando que traz o código roda. */
+  alcance: Alcance;
 }
 
 export interface ManifestAnalysis {
@@ -37,7 +40,11 @@ export function analyzeManifests(artifacts: CollectedArtifact[]): ManifestAnalys
   const evidencias: Evidence[] = [];
   const scriptsEmbutidos: InlineScript[] = [];
   for (const artifact of artifacts) {
-    const ctx = new Context(artifact);
+    // Alcance padrão de cada tipo de manifesto; package.json e tasks.json
+    // refinam por script e por tarefa.
+    const alcance: Alcance =
+      artifact.kind === 'vscode-launch' || artifact.kind === 'makefile' ? 'execucao' : 'automatico';
+    const ctx = new Context(artifact, alcance);
     switch (artifact.kind) {
       case 'package-json':
         analyzePackageJson(ctx);
@@ -74,7 +81,11 @@ class Context {
   readonly scripts: InlineScript[] = [];
   readonly index: TextIndex;
 
-  constructor(readonly artifact: CollectedArtifact) {
+  constructor(
+    readonly artifact: CollectedArtifact,
+    /** Alcance atribuído às próximas evidências (muda por script ou tarefa). */
+    public alcance: Alcance,
+  ) {
     this.index = new TextIndex(artifact.content);
   }
 
@@ -90,7 +101,16 @@ class Context {
     extra: { trecho?: string; foraDaContencao?: boolean } = {},
   ): void {
     this.evidencias.push(
-      makeEvidence({ regra, familia, arquivo: this.artifact.path, index: this.index, offset, explicacao, ...extra }),
+      makeEvidence({
+        regra,
+        familia,
+        arquivo: this.artifact.path,
+        index: this.index,
+        offset,
+        explicacao,
+        alcance: this.alcance,
+        ...extra,
+      }),
     );
   }
 
@@ -108,7 +128,7 @@ class Context {
     for (const code of inlineNodeCode(command)) {
       const offset = offsetOfSubstring(this.text, node, code.slice(0, 40)) ?? fallbackOffset;
       const { linha, coluna } = this.index.position(offset);
-      this.scripts.push({ arquivo: this.artifact.path, codigo: code, linha, coluna });
+      this.scripts.push({ arquivo: this.artifact.path, codigo: code, linha, coluna, alcance: this.alcance });
     }
   }
 }
@@ -232,11 +252,20 @@ const LIFECYCLE_SCRIPTS: Record<string, string> = {
 function analyzePackageJson(ctx: Context): void {
   const root = parseJsonTree(ctx.text);
   for (const scriptsProp of named(root, 'scripts')) {
+    const commands: Record<string, string> = {};
+    for (const script of properties(scriptsProp.valueNode)) {
+      const command = stringOf(script.valueNode);
+      if (command !== undefined) {
+        commands[script.key] = command;
+      }
+    }
+    const tiers = scriptAlcances(commands);
     for (const script of properties(scriptsProp.valueNode)) {
       const command = stringOf(script.valueNode);
       if (command === undefined) {
         continue;
       }
+      ctx.alcance = tiers.get(script.key) ?? 'manual';
       const when = LIFECYCLE_SCRIPTS[script.key];
       if (when !== undefined) {
         ctx.add(
@@ -278,6 +307,8 @@ function analyzeTasks(ctx: Context): void {
     // O esquema oficial é runOptions.runOn; aceitamos também runOn solto,
     // pois o objetivo é achar a intenção, não validar o arquivo.
     const runOnProps = [...named(valueOf(task, 'runOptions'), 'runOn'), ...named(task, 'runOn')];
+    // Tarefa comum só roda quando a pessoa pede; folderOpen roda sozinha.
+    ctx.alcance = runOnProps.some((p) => stringOf(p.valueNode) === 'folderOpen') ? 'automatico' : 'execucao';
     for (const runOn of runOnProps) {
       if (stringOf(runOn.valueNode) !== 'folderOpen') {
         continue;

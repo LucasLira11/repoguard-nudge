@@ -179,10 +179,10 @@ describe('DOWNLOAD_ENCADEADO', () => {
 describe('código embutido e shell', () => {
   it('posiciona evidências de node -e na linha do package.json', () => {
     const ev = analyzeScripts([], [
-      { arquivo: 'package.json', codigo: "require('child_process').exec('id')", linha: 4, coluna: 30 },
+      { arquivo: 'package.json', codigo: "require('child_process').exec('id')", linha: 4, coluna: 30, alcance: 'automatico' },
     ]);
     const cp = find(ev, 'modulo-child-process');
-    expect(cp).toMatchObject({ arquivo: 'package.json', linha: 4, coluna: 30 });
+    expect(cp).toMatchObject({ arquivo: 'package.json', linha: 4, coluna: 30, alcance: 'automatico' });
   });
 
   it('analisa shell script', () => {

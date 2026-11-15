@@ -1,3 +1,7 @@
+import { Alcance } from './reach';
+
+export type { Alcance } from './reach';
+
 /**
  * Tipos compartilhados. Este arquivo não importa `vscode` de propósito:
  * analisadores e motor dependem só dele e podem ser testados no Jest puro.
@@ -40,6 +44,13 @@ export interface Evidence {
    * por um caminho que a contenção desta extensão não intercepta.
    */
   foraDaContencao?: boolean;
+  /** Em que momento o código da evidência roda; ausente equivale a peso cheio. */
+  alcance?: Alcance;
+  /**
+   * Sinal comum em projetos legítimos (ler uma variável de ambiente específica,
+   * citar o .env do projeto). Conta com peso reduzido fora de correlação.
+   */
+  fraca?: boolean;
 }
 
 export type ArtifactKind =
@@ -60,6 +71,8 @@ export interface CollectedArtifact {
   path: string;
   content: string;
   kind: ArtifactKind;
+  /** Para scripts: o momento mais cedo em que algum caminho os executa. */
+  alcance?: Alcance;
 }
 
 export type SkipReason =
@@ -68,7 +81,9 @@ export type SkipReason =
   | 'fora-do-workspace'
   | 'ignorado'
   | 'link-simbolico'
-  | 'erro-leitura';
+  | 'erro-leitura'
+  /** .env, chaves e certificados: nunca são lidos, mesmo se um comando os citar. */
+  | 'arquivo-de-segredos';
 
 export interface SkippedArtifact {
   path: string;
@@ -106,6 +121,8 @@ export interface ScoreBreakdown {
   nivelForcadoPor?: 'triade' | 'fora-da-contencao';
   /** Coleta truncada ou prazo esgotado: a pontuação é um piso, não um teto. */
   analiseIncompleta: boolean;
+  /** Famílias que só apareceram como sinais fracos ou em scripts manuais, e por isso contaram com peso reduzido. */
+  familiasReduzidas: Family[];
 }
 
 export interface WeightsConfig {
@@ -114,6 +131,8 @@ export interface WeightsConfig {
   limiarAlto: number;
   multiplicadorAcessoRede: number;
   multiplicadorTriade: number;
+  /** Fator (0 a 1) aplicado a sinais que só aparecem em scripts manuais. */
+  fatorManual: number;
 }
 
 export type ExperimentMode = 'experimental' | 'controle';
