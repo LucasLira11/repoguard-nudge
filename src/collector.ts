@@ -19,6 +19,13 @@ import {
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_FILES = 200;
+/**
+ * Teto de texto lido no total. O prazo de 5 s é só a rede de segurança: ele
+ * depende da velocidade da máquina, e um monorepo grande (o webpack tem 7 MB
+ * de scripts) dava resultados diferentes conforme quantos arquivos o relógio
+ * deixava analisar. Um limite em bytes corta no mesmo ponto em qualquer máquina.
+ */
+export const MAX_TOTAL_BYTES = 3 * 1024 * 1024;
 /** Profundidade máxima ao seguir require/import relativos a partir de um script. */
 export const MAX_IMPORT_DEPTH = 5;
 
@@ -48,9 +55,40 @@ const MANIFESTS: ReadonlyArray<{ path: string; kind: ArtifactKind }> = [
   { path: 'Makefile', kind: 'makefile' },
 ];
 
+/**
+ * Arquivos de configuração que ferramentas carregam e EXECUTAM sozinhas,
+ * sem que nenhum script do package.json os cite. Em 2026, repositórios falsos
+ * de Next.js esconderam o carregador em next.config.js, tailwind.config.js e
+ * postcss.config.mjs. Sem extensão: o coletor tenta .js, .cjs, .mjs, .ts…
+ */
+export const TOOL_CONFIGS: ReadonlyArray<{ base: string; ferramenta: string }> = [
+  { base: 'next.config', ferramenta: 'Next.js (next dev, next build)' },
+  { base: 'vite.config', ferramenta: 'Vite (vite, npm run dev)' },
+  { base: 'vitest.config', ferramenta: 'Vitest' },
+  { base: 'nuxt.config', ferramenta: 'Nuxt' },
+  { base: 'astro.config', ferramenta: 'Astro' },
+  { base: 'svelte.config', ferramenta: 'SvelteKit' },
+  { base: 'remix.config', ferramenta: 'Remix' },
+  { base: 'gatsby-config', ferramenta: 'Gatsby' },
+  { base: 'gatsby-node', ferramenta: 'Gatsby' },
+  { base: 'webpack.config', ferramenta: 'webpack' },
+  { base: 'rollup.config', ferramenta: 'Rollup' },
+  { base: 'tailwind.config', ferramenta: 'Tailwind CSS' },
+  { base: 'postcss.config', ferramenta: 'PostCSS' },
+  { base: 'babel.config', ferramenta: 'Babel' },
+  { base: '.babelrc', ferramenta: 'Babel' },
+  { base: 'jest.config', ferramenta: 'Jest (npm test)' },
+  { base: 'playwright.config', ferramenta: 'Playwright' },
+  { base: 'eslint.config', ferramenta: 'ESLint (inclusive a extensão do VS Code)' },
+  { base: '.eslintrc', ferramenta: 'ESLint (inclusive a extensão do VS Code)' },
+  { base: 'prettier.config', ferramenta: 'Prettier (inclusive a extensão do VS Code)' },
+  { base: '.prettierrc', ferramenta: 'Prettier (inclusive a extensão do VS Code)' },
+];
+
 const SCRIPT_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const DATA_EXT = /\.(?:json[c5]?|ya?ml)$/i;
 const SHELL_EXT = /\.(?:sh|bash)$/i;
-const JS_INTERPRETERS = new Set(['node', 'nodejs', 'ts-node', 'tsx', 'babel-node', 'bun']);
+const JS_INTERPRETERS = new Set(['node', 'nodejs', 'ts-node', 'tsx', 'babel-node', 'bun', 'deno']);
 const SHELL_INTERPRETERS = new Set(['sh', 'bash', 'zsh', 'dash']);
 const RESOLVE_SUFFIXES = [
   '',
@@ -82,6 +120,8 @@ export interface FileReference {
   baseDir: string;
   kind: 'script' | 'shell-script';
   depth: number;
+  /** Ferramenta que executa o arquivo sozinha (configurações implícitas). */
+  carregadoPor?: string;
 }
 
 export async function collectArtifacts(
@@ -98,6 +138,7 @@ class Collector {
   private readonly seen = new Set<string>();
   private readonly symlinkAncestorCache = new Map<string, boolean>();
   private truncated = false;
+  private totalBytes = 0;
   private aborted = false;
 
   constructor(
@@ -114,17 +155,32 @@ class Collector {
     for (const artifact of [...this.artifacts]) {
       queue.push(...referencesFromManifest(artifact));
     }
+    for (const config of TOOL_CONFIGS) {
+      queue.push({ raw: config.base, baseDir: '', kind: 'script', depth: 0, carregadoPor: config.ferramenta });
+    }
 
     // Busca em largura: primeiro o que os comandos chamam diretamente,
-    // depois o que esses scripts importam. A carga útil costuma estar a um
-    // ou dois require() de distância do script declarado.
+    // depois o que esses scripts importam ou entregam a outro processo. A
+    // carga útil costuma estar a um ou dois require() de distância do script
+    // declarado.
     while (queue.length > 0 && !this.stopped()) {
       const ref = queue.shift() as FileReference;
       const artifact = await this.addReference(ref);
+      if (artifact !== undefined && ref.carregadoPor !== undefined) {
+        artifact.carregadoPor = ref.carregadoPor;
+      }
       if (artifact !== undefined && artifact.kind === 'script' && ref.depth < MAX_IMPORT_DEPTH) {
         const dir = path.posix.dirname(artifact.path);
         for (const specifier of relativeImports(artifact.content)) {
           queue.push({ raw: specifier, baseDir: dir, kind: 'script', depth: ref.depth + 1 });
+        }
+        // spawnSync('bun', ['carga.js']) roda carga.js em outro processo. O
+        // caminho é relativo à pasta atual do processo (a raiz, quando o npm
+        // roda o script) ou à pasta do script; tentamos as duas.
+        for (const spawned of spawnedScriptReferences(artifact.content)) {
+          for (const baseDir of new Set(['', dir === '.' ? '' : dir])) {
+            queue.push({ raw: spawned.raw, baseDir, kind: spawned.kind, depth: ref.depth + 1 });
+          }
         }
       }
     }
@@ -162,7 +218,18 @@ class Collector {
       this.skip(resolved, 'ignorado');
       return undefined;
     }
+    // JSON e YAML são dados: o Node e as ferramentas os leem sem executar
+    // nada. Tratá-los como script faria o Babel falhar e a falha virar
+    // "código disfarçado" em todo package.json importado por um require().
+    if (ref.kind === 'script' && DATA_EXT.test(resolved)) {
+      return undefined;
+    }
     for (const suffix of RESOLVE_SUFFIXES) {
+      // .prettierrc, .babelrc e .eslintrc sem extensão são JSON ou YAML; só
+      // as variantes com extensão de código (.eslintrc.js) são executáveis.
+      if (suffix === '' && ref.carregadoPor !== undefined && !SCRIPT_EXT.test(resolved)) {
+        continue;
+      }
       const candidate = resolved + suffix;
       const info = await this.reader.stat(candidate);
       if (info !== undefined && (info.kind === 'file' || info.kind === 'symlink')) {
@@ -218,6 +285,13 @@ class Collector {
       this.skip(relPath, 'tamanho');
       return undefined;
     }
+
+    if (this.totalBytes + bytes.byteLength > MAX_TOTAL_BYTES) {
+      this.truncated = true;
+      this.skip(relPath, 'limite-total');
+      return undefined;
+    }
+    this.totalBytes += bytes.byteLength;
 
     const artifact: CollectedArtifact = { path: relPath, content: decodeText(bytes), kind };
     this.artifacts.push(artifact);
@@ -342,6 +416,31 @@ export function scriptReferencesInCommand(
     } else if (SCRIPT_EXT.test(token) || JS_INTERPRETERS.has(previous)) {
       refs.push({ raw: token, kind: 'script' });
     }
+  }
+  return refs;
+}
+
+/**
+ * Arquivos que um script entrega a outro processo: spawnSync('bun',
+ * ['carga.js']), exec('node x.js'), fork('x.js'). Leitura textual (como
+ * relativeImports): o coletor não monta AST. Só pega o comando e os
+ * argumentos escritos como texto literal; o resto fica com a análise do AST.
+ */
+export function spawnedScriptReferences(source: string): Array<{ raw: string; kind: 'script' | 'shell-script' }> {
+  const call =
+    /\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(\s*(['"`])([^'"`\n]*)\2\s*(?:,\s*\[([^\]]*)\])?/g;
+  const literal = /(['"`])([^'"`\n]*)\1/g;
+  const refs: Array<{ raw: string; kind: 'script' | 'shell-script' }> = [];
+  // Cada item do array de argumentos é UMA palavra para o processo, mesmo com
+  // espaços ('-c', 'curl … | sh'): entre aspas, o tokenizador o mantém junto.
+  const word = (p: string): string => (/\s/.test(p) ? `"${p.replace(/"/g, '')}"` : p);
+  for (const m of source.matchAll(call)) {
+    const fn = m[1];
+    const args = [...(m[4] ?? '').matchAll(literal)].map((a) => word(a[2]));
+    // exec/execSync recebem uma linha de shell inteira; os demais, um programa.
+    const head = fn === 'exec' || fn === 'execSync' ? m[3] : word(m[3]);
+    const command = fn === 'fork' ? ['node', head, ...args] : [head, ...args];
+    refs.push(...scriptReferencesInCommand(command.join(' ')));
   }
   return refs;
 }

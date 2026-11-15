@@ -1,0 +1,14 @@
+{
+  "name": "desafio-previsao-do-tempo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desafio técnico: API que consulta a previsão do tempo.",
+  "scripts": {
+    "prepare": "husky",
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "husky": "^9.1.0"
+  }
+}

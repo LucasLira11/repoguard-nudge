@@ -1,0 +1,9 @@
+{
+  "name": "desafio-landing-page-web3",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: ajuste o layout da landing page.",
+  "scripts": {
+    "start": "node src/app.js"
+  }
+}

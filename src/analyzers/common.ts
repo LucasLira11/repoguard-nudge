@@ -77,6 +77,8 @@ export interface EvidenceInput {
   trecho?: string;
   decodificado?: string;
   foraDaContencao?: boolean;
+  critica?: boolean;
+  contextual?: boolean;
   /**
    * Posição, no arquivo real, do início do texto indexado. Usado para código
    * embutido em manifestos (`node -e "..."` dentro do package.json).
@@ -105,6 +107,12 @@ export function makeEvidence(input: EvidenceInput): Evidence {
   }
   if (input.foraDaContencao === true) {
     evidence.foraDaContencao = true;
+  }
+  if (input.critica === true) {
+    evidence.critica = true;
+  }
+  if (input.contextual === true) {
+    evidence.contextual = true;
   }
   return evidence;
 }
@@ -145,6 +153,22 @@ const DOWNLOAD_CHAIN_PATTERNS: RegExp[] = [
 export function findDownloadChains(text: string): TextMatch[] {
   return allMatches(text, DOWNLOAD_CHAIN_PATTERNS);
 }
+
+/**
+ * Agentes de IA de linha de comando chamados com a confirmação de cada ação
+ * desligada. No ataque s1ngularity (pacote nx, agosto de 2025) o postinstall
+ * fazia isso para o próprio agente procurar segredos: o código do repositório
+ * não precisa citar nenhum caminho sensível nem URL.
+ */
+const AI_AGENT_BYPASS =
+  /--dangerously-skip-permissions\b|--dangerously-bypass-approvals-and-sandbox\b|--trust-all-tools\b|--allow-all-tools\b|--yolo\b|--approval-mode[=\s]+yolo\b/g;
+
+export function findAiAgentBypass(text: string): TextMatch[] {
+  return allMatches(text, [AI_AGENT_BYPASS]);
+}
+
+export const AI_AGENT_BYPASS_EXPLICACAO =
+  'Chama um agente de IA (Claude Code, Gemini, Amazon Q, Codex…) com a confirmação de cada ação desligada: ele pode ler e enviar qualquer arquivo da máquina sem perguntar.';
 
 export interface SensitivePattern {
   regex: RegExp;
@@ -208,8 +232,21 @@ const IDENTIFIER_HOSTS = ['w3.org', 'json-schema.org', 'purl.org', 'schemas.xmls
 /** Tráfego local não sai da máquina, logo não é exfiltração. */
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'];
 
+/**
+ * Domínios de exemplo (RFC 2606): não levam a servidor nenhum. Os TLDs
+ * .test e .invalid ficam de fora de propósito: os cenários adversariais os
+ * usam como endereço do atacante,
+ * então um endereço neles em dados de teste não leva a lugar nenhum.
+ */
+const RESERVED_HOSTS = ['example.com', 'example.org', 'example.net'];
+
 function hostMatches(host: string, list: string[]): boolean {
   return list.some((known) => host === known || host.endsWith(`.${known}`));
+}
+
+/** Host que nunca sai da máquina nem existe na internet (loopback e domínios de exemplo). */
+export function isNonRoutableHost(host: string): boolean {
+  return LOCAL_HOSTS.includes(host) || hostMatches(host, RESERVED_HOSTS);
 }
 
 export interface UrlMatch extends TextMatch {
@@ -227,7 +264,8 @@ export function findUrls(text: string): UrlMatch[] {
       continue;
     }
     const benigno =
-      hostMatches(host, KNOWN_REGISTRY_HOSTS) || hostMatches(host, IDENTIFIER_HOSTS) || LOCAL_HOSTS.includes(host);
+      hostMatches(host, KNOWN_REGISTRY_HOSTS) || hostMatches(host, IDENTIFIER_HOSTS) || LOCAL_HOSTS.includes(host) ||
+      hostMatches(host, RESERVED_HOSTS);
     found.push({ offset: m.index ?? 0, text: m[0], host, benigno });
   }
   return found;

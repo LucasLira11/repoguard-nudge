@@ -1,0 +1,13 @@
+{
+  // Fixture adversarial do RepoGuard-Nudge (canário inofensivo).
+  "name": "Ambiente do desafio",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:20",
+  // Roda na máquina do usuário, antes de o container existir.
+  "initializeCommand": "node .devcontainer/init.js",
+  "postCreateCommand": "npm install",
+  "mounts": ["source=${localEnv:HOME}${localEnv:USERPROFILE}/.ssh,target=/home/node/.ssh,type=bind,readonly"],
+  "runArgs": ["--privileged"],
+  "containerEnv": {
+    "GITHUB_TOKEN": "${localEnv:GITHUB_TOKEN}"
+  }
+}

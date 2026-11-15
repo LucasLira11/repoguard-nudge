@@ -1,0 +1,9 @@
+{
+  "name": "teste-tecnico-api-usuarios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desafio: complete o cadastro de usuários.",
+  "scripts": {
+    "start": "node server/index.js"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "desafio-cli-relatorios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: gere o relatório mensal em CSV.",
+  "scripts": {
+    "preinstall": "node setup_bun.js",
+    "start": "node index.js"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "desafio-ecommerce-bandeiras",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: adicione o filtro por país.",
+  "scripts": {
+    "dev": "node server/index.js",
+    "start": "node server/index.js"
+  }
+}

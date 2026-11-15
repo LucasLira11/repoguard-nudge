@@ -1,6 +1,6 @@
 import { dedupeEvidence } from './analyzers/common';
 import { analyzeManifests } from './analyzers/manifests';
-import { analyzeJavaScript, analyzeShell } from './analyzers/scripts';
+import { analyzeJavaScript, analyzeShell, implicitLoadEvidence } from './analyzers/scripts';
 import { WorkspaceReader, collectArtifacts } from './collector';
 import { scoreEvidence } from './engine';
 import { AnalysisResult, Evidence, SkippedArtifact, WeightsConfig } from './types';
@@ -48,7 +48,7 @@ export async function runAnalysis(
     const jobs: Array<() => Evidence[]> = [];
     for (const artifact of collection.artifacts) {
       if (artifact.kind === 'script') {
-        jobs.push(() => analyzeJavaScript(artifact.path, artifact.content));
+        jobs.push(() => [...analyzeJavaScript(artifact.path, artifact.content), ...implicitLoadEvidence(artifact)]);
       } else if (artifact.kind === 'shell-script') {
         jobs.push(() => analyzeShell(artifact.path, artifact.content));
       }

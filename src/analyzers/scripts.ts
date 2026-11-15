@@ -1,13 +1,16 @@
 import { ParserOptions, ParserPlugin, parse } from '@babel/parser';
-import traverse, { NodePath, Visitor } from '@babel/traverse';
+import traverse, { NodePath, Scope, Visitor } from '@babel/traverse';
 import * as t from '@babel/types';
 import { CollectedArtifact, Evidence, Family } from '../types';
 import {
+  AI_AGENT_BYPASS_EXPLICACAO,
   TextIndex,
   dedupeEvidence,
+  findAiAgentBypass,
   findDownloadChains,
   findSensitivePaths,
   findUrls,
+  isNonRoutableHost,
   isReadable,
   makeEvidence,
   tryDecode,
@@ -74,11 +77,34 @@ const SECRET_ENV =
 
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
 
+/**
+ * Arquivo de configuração que uma ferramenta executa sozinha (next.config.js
+ * no "next dev"). É contextual: quase todo projeto tem um, então só pontua
+ * se o próprio arquivo tiver outro sinal de risco.
+ */
+export function implicitLoadEvidence(artifact: CollectedArtifact): Evidence[] {
+  if (artifact.carregadoPor === undefined) {
+    return [];
+  }
+  return [
+    makeEvidence({
+      regra: 'config-carregada-por-ferramenta',
+      familia: 'EXEC_AUTOMATICA',
+      arquivo: artifact.path,
+      index: new TextIndex(artifact.content),
+      offset: 0,
+      explicacao: `Este arquivo é executado sozinho por ${artifact.carregadoPor}, sem que nenhum script o cite; código colocado aqui roda ao iniciar a ferramenta.`,
+      trecho: artifact.path,
+      contextual: true,
+    }),
+  ];
+}
+
 export function analyzeScripts(artifacts: CollectedArtifact[], inline: InlineScript[] = []): Evidence[] {
   const out: Evidence[] = [];
   for (const artifact of artifacts) {
     if (artifact.kind === 'script') {
-      out.push(...analyzeJavaScript(artifact.path, artifact.content));
+      out.push(...analyzeJavaScript(artifact.path, artifact.content), ...implicitLoadEvidence(artifact));
     } else if (artifact.kind === 'shell-script') {
       out.push(...analyzeShell(artifact.path, artifact.content));
     }
@@ -109,7 +135,7 @@ class Reporter {
     familia: Family,
     offset: number,
     explicacao: string,
-    extra: { trecho?: string; decodificado?: string } = {},
+    extra: { trecho?: string; decodificado?: string; critica?: boolean; contextual?: boolean } = {},
   ): void {
     const count = this.perRule.get(regra) ?? 0;
     if (count >= MAX_PER_RULE) {
@@ -223,6 +249,61 @@ function isModuleRequest(node: t.Node | null | undefined): node is t.CallExpress
   );
 }
 
+/**
+ * O destino da conexão é conhecido pelo começo do endereço e nunca sai da
+ * máquina (loopback ou domínio reservado para exemplos):
+ * `fetch(`http://localhost:${port}/`)` ou `http.request({ hostname: '127.0.0.1' })`.
+ * O que vem depois do host não muda para onde os dados vão. Registros e
+ * GitHub NÃO entram aqui: são canais reais de exfiltração (ex.: Shai-Hulud).
+ */
+function hasBenignStaticTarget(arg: NodePath | undefined): boolean {
+  if (arg === undefined || arg.node === null || arg.node === undefined) {
+    return false;
+  }
+  let head: string | undefined;
+  if (arg.isStringLiteral()) {
+    head = arg.node.value;
+  } else if (arg.isTemplateLiteral()) {
+    head = arg.node.quasis[0]?.value.cooked ?? arg.node.quasis[0]?.value.raw;
+  } else if (arg.isObjectExpression()) {
+    for (const prop of arg.node.properties) {
+      if (t.isObjectProperty(prop) && !prop.computed) {
+        const key = t.isIdentifier(prop.key) ? prop.key.name : t.isStringLiteral(prop.key) ? prop.key.value : '';
+        if ((key === 'hostname' || key === 'host') && t.isStringLiteral(prop.value)) {
+          head = `https://${prop.value.value}/`;
+        }
+      }
+    }
+  }
+  if (head === undefined) {
+    return false;
+  }
+  const first = findUrls(head)[0];
+  return first !== undefined && isNonRoutableHost(first.host);
+}
+
+/**
+ * '**\/.env.local' numa lista de ignore (ESLint, Prettier) diz à ferramenta
+ * para PULAR o arquivo. Só vale para .env, e só para padrões que começam por
+ * glob ou negação: '~/.ssh/*' continua sendo reportado.
+ */
+function isIgnoreGlob(value: string, rotulo: string): boolean {
+  return rotulo === 'o arquivo .env com segredos' && /^(?:!|\*\*\/|\*\/)/.test(value);
+}
+
+/** O argumento termina em um literal ".json" (require de dados, não de código). */
+function loadsJsonData(arg: t.Node): boolean {
+  let json = false;
+  t.traverseFast(arg, (n) => {
+    if (t.isStringLiteral(n) && /\.json$/i.test(n.value)) {
+      json = true;
+    } else if (t.isTemplateElement(n) && /\.json$/i.test(n.value.cooked ?? n.value.raw)) {
+      json = true;
+    }
+  });
+  return json;
+}
+
 /** Valor de string conhecido estaticamente, incluindo ['a','b'].join('') e concatenações. */
 function staticString(path: NodePath | undefined, depth = 0): string | undefined {
   if (path === undefined || path.node === null || path.node === undefined || depth > 30) {
@@ -285,6 +366,54 @@ function decodeAs(value: string, encoding: string): string | undefined {
   }
   const text = Buffer.from(value, enc).toString('utf8');
   return isReadable(text) ? text : undefined;
+}
+
+const FILE_READ_FUNCTIONS = new Set(['readFileSync', 'readFile', 'readdirSync', 'readdir', 'createReadStream', 'readSync']);
+/** Limite de nós visitados ao seguir variáveis; mantém a análise linear. */
+const MAX_TAINT_NODES = 50;
+
+/**
+ * Diz se o valor de uma expressão vem de uma leitura de arquivo, seguindo as
+ * variáveis declaradas no caminho: eval(converter(partes.join(''))) com
+ * `const partes = fs.readdirSync(...).map(... readFileSync ...)`. Não segue
+ * parâmetros de função nem o corpo de funções chamadas; só o que está
+ * escrito no código. Devolve o nome da função de leitura encontrada.
+ */
+function fileReadSource(start: NodePath): string | undefined {
+  const visited = new Set<t.Node>();
+  const queue: Array<{ node: t.Node; scope: Scope }> = [{ node: start.node, scope: start.scope }];
+  while (queue.length > 0 && visited.size < MAX_TAINT_NODES) {
+    const { node, scope } = queue.shift() as { node: t.Node; scope: Scope };
+    if (visited.has(node)) {
+      continue;
+    }
+    visited.add(node);
+    let found: string | undefined;
+    const names: string[] = [];
+    t.traverseFast(node, (n) => {
+      if (found !== undefined) {
+        return;
+      }
+      if (t.isCallExpression(n) || t.isOptionalCallExpression(n)) {
+        const fn = isMember(n.callee) ? propName(n.callee) : t.isIdentifier(n.callee) ? n.callee.name : undefined;
+        if (fn !== undefined && FILE_READ_FUNCTIONS.has(fn)) {
+          found = fn;
+        }
+      } else if (t.isIdentifier(n)) {
+        names.push(n.name);
+      }
+    });
+    if (found !== undefined) {
+      return `${found}()`;
+    }
+    for (const name of names) {
+      const binding = scope.getBinding(name);
+      if (binding !== undefined && binding.path.isVariableDeclarator() && binding.path.node.init != null) {
+        queue.push({ node: binding.path.node.init, scope: binding.path.scope });
+      }
+    }
+  }
+  return undefined;
 }
 
 interface ModuleBinding {
@@ -568,8 +697,27 @@ class JsVisitor {
         'Acessa partes internas do Node que permitem executar programas sem passar pelos módulos usuais.',
       );
     }
-    if (module === 'vm' && /^(?:run\w*|compileFunction|Script|default)$/.test(info.fn)) {
+    const vmExec = module === 'vm' && /^(?:run\w*|compileFunction|Script|default)$/.test(info.fn);
+    if (vmExec) {
       this.rep.add('vm-exec', 'EXEC_SISTEMA', offset, 'Executa um texto como código usando o módulo vm do Node.');
+    }
+
+    // eval/Function/vm sobre um texto que veio de arquivos do repositório:
+    // a carga útil mora num .svg, .woff2 ou "jquery.min.js" que ninguém lê
+    // como código, e só existe como código no momento do eval.
+    const execOfText = (!isNew && isGlobalFn('eval')) || isGlobalFn('Function') || vmExec;
+    const codeArg = isGlobalFn('Function') ? args[args.length - 1] : firstArg;
+    if (execOfText && codeArg !== undefined) {
+      const leitura = fileReadSource(codeArg);
+      if (leitura !== undefined) {
+        this.rep.add(
+          'exec-conteudo-arquivo',
+          'OFUSCACAO',
+          offset,
+          `Executa como código um texto lido de arquivos do projeto (${leitura}). Assim o código que roda não fica num arquivo de código que alguém revisaria.`,
+          { critica: true },
+        );
+      }
     }
 
     // ---- SAIDA_REDE
@@ -586,6 +734,9 @@ class JsVisitor {
       network = info.fn;
     } else if (info.object === 'navigator' && info.fn === 'sendBeacon') {
       network = 'navigator.sendBeacon';
+    }
+    if (network !== undefined && hasBenignStaticTarget(firstArg)) {
+      network = undefined;
     }
     if (network !== undefined) {
       const target = staticString(firstArg);
@@ -625,11 +776,19 @@ class JsVisitor {
     const name = staticString(argPath);
     const offset = this.at(node);
     if (name === undefined) {
+      // require(`${dir}/package.json`): o Node só lê dados de um .json, nada
+      // é executado, então o nome montado em tempo de execução não esconde código.
+      if (arg !== undefined && loadsJsonData(arg)) {
+        return;
+      }
       this.rep.add(
         'modulo-dinamico',
         'OFUSCACAO',
         offset,
         'Carrega um módulo cujo nome só é conhecido quando o código roda, o que impede saber o que ele usa.',
+        // Carregador de plugins e de configuração é rotina em ferramentas de
+        // build; só pesa se o mesmo arquivo também fizer outra coisa arriscada.
+        { contextual: true },
       );
       return;
     }
@@ -722,7 +881,16 @@ class JsVisitor {
     how: string,
     regra = 'decodificacao',
   ): void {
-    this.rep.add(regra, 'OFUSCACAO', offset, explicacao, decoded !== undefined ? { decodificado: decoded } : {});
+    // Sem conteúdo legível revelado (entrada vinda de variável, bytes que não
+    // são texto), é a decodificação de dados, rotina em serialização e
+    // protocolos. Com texto legível escondido, continua pesando sozinha.
+    this.rep.add(
+      regra,
+      'OFUSCACAO',
+      offset,
+      explicacao,
+      decoded !== undefined ? { decodificado: decoded } : { contextual: true },
+    );
     if (decoded !== undefined) {
       this.scanDecoded(decoded, offset, `escondido em ${how}`);
     }
@@ -753,6 +921,10 @@ class JsVisitor {
           'ACESSO_SENSIVEL',
           offset,
           `Lê a variável de ambiente ${key}, que costuma guardar uma senha ou um token.`,
+          // Ler UMA variável pelo nome é como todo projeto recebe a sua chave
+          // de API. Só pesa se o mesmo arquivo também fizer outra coisa
+          // arriscada (rede, comando, disfarce).
+          { contextual: true },
         );
       }
       return;
@@ -770,6 +942,7 @@ class JsVisitor {
               'ACESSO_SENSIVEL',
               offset,
               `Lê a variável de ambiente ${key}, que costuma guardar uma senha ou um token.`,
+              { contextual: true },
             );
           }
         }
@@ -843,7 +1016,16 @@ class JsVisitor {
   }
 
   private scanString(value: string, offset: number, raw?: string): void {
+    for (const flag of findAiAgentBypass(value)) {
+      this.rep.add('agente-ia-sem-confirmacao', 'EXEC_SISTEMA', offset, AI_AGENT_BYPASS_EXPLICACAO, {
+        trecho: flag.text,
+        critica: true,
+      });
+    }
     for (const s of findSensitivePaths(value)) {
+      if (isIgnoreGlob(value, s.rotulo)) {
+        continue;
+      }
       this.rep.add(
         'caminho-sensivel',
         'ACESSO_SENSIVEL',
@@ -1120,6 +1302,11 @@ export function analyzeShell(arquivo: string, code: string): Evidence[] {
         'Baixa um programa da internet e o executa na hora, sem que ninguém veja o conteúdo antes.',
         { trecho: chain.text },
       );
+    }
+    for (const flag of findAiAgentBypass(line)) {
+      rep.add('agente-ia-sem-confirmacao', 'EXEC_SISTEMA', lineOffset + flag.offset, AI_AGENT_BYPASS_EXPLICACAO, {
+        critica: true,
+      });
     }
     for (const s of findSensitivePaths(line)) {
       rep.add(

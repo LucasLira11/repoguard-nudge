@@ -1,0 +1,9 @@
+{
+  "name": "desafio-api-carteira",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Teste técnico: implemente o endpoint de saldo.",
+  "scripts": {
+    "start": "node src/server.js"
+  }
+}

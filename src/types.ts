@@ -40,6 +40,19 @@ export interface Evidence {
    * por um caminho que a contenção desta extensão não intercepta.
    */
   foraDaContencao?: boolean;
+  /**
+   * Sinal grave o bastante para justificar o alerta sozinho (no mínimo
+   * MEDIO), mesmo que a soma dos pesos fique abaixo do limiar. Ex.: executar
+   * como código um texto lido de arquivos que não são código, ou chamar um
+   * agente de IA com a confirmação de cada ação desligada.
+   */
+  critica?: boolean;
+  /**
+   * Sinal que é rotina quando aparece sozinho (ler process.env.API_KEY num
+   * arquivo de configuração, prepare: "husky"). Continua listado, mas só
+   * entra na pontuação se o mesmo arquivo tiver evidência de outra família.
+   */
+  contextual?: boolean;
 }
 
 export type ArtifactKind =
@@ -60,6 +73,11 @@ export interface CollectedArtifact {
   path: string;
   content: string;
   kind: ArtifactKind;
+  /**
+   * Ferramenta que executa este arquivo sozinha, sem que nenhum manifesto o
+   * cite (ex.: "next dev" carrega next.config.js).
+   */
+  carregadoPor?: string;
 }
 
 export type SkipReason =
@@ -103,7 +121,7 @@ export interface ScoreBreakdown {
   /** Arquivo onde a correlação que definiu o multiplicador foi encontrada. */
   arquivoCorrelacao?: string;
   /** Regra que elevou o nível acima do que a pontuação indicaria. */
-  nivelForcadoPor?: 'triade' | 'fora-da-contencao';
+  nivelForcadoPor?: 'triade' | 'fora-da-contencao' | 'evidencia-critica';
   /** Coleta truncada ou prazo esgotado: a pontuação é um piso, não um teto. */
   analiseIncompleta: boolean;
 }
