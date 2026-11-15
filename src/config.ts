@@ -39,7 +39,7 @@ export function readSettings(): ExtensionSettings {
     grupo: readString('grupo', '') || modo,
     desafioId: readString('desafioId', ''),
     caminhoRegistro: readString('caminhoRegistro', ''),
-    imagemContainer: readString('imagemContainer', 'node:20-slim') || 'node:20-slim',
+    imagemContainer: readString('imagemContainer', 'node:22') || 'node:22',
     comandoContainer: readString('comandoContainer', 'docker') === 'podman' ? 'podman' : 'docker',
   };
 }

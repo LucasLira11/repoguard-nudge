@@ -56,6 +56,16 @@
         "category": "RepoGuard"
       },
       {
+        "command": "repoguard.abrirSandboxInterativo",
+        "title": "Abrir ambiente isolado (terminal dentro do container)",
+        "category": "RepoGuard"
+      },
+      {
+        "command": "repoguard.encerrarSandboxInterativo",
+        "title": "Encerrar ambiente isolado",
+        "category": "RepoGuard"
+      },
+      {
         "command": "repoguard.recriarCopia",
         "title": "Recriar cópia do sandbox",
         "category": "RepoGuard"
@@ -103,6 +113,14 @@
         },
         {
           "command": "repoguard.executarSandbox",
+          "when": "config.repoguard.modo == experimental"
+        },
+        {
+          "command": "repoguard.abrirSandboxInterativo",
+          "when": "config.repoguard.modo == experimental"
+        },
+        {
+          "command": "repoguard.encerrarSandboxInterativo",
           "when": "config.repoguard.modo == experimental"
         },
         {
@@ -178,7 +196,7 @@
         },
         "repoguard.imagemContainer": {
           "type": "string",
-          "default": "node:20-slim",
+          "default": "node:22",
           "scope": "application",
           "description": "Imagem Docker usada na contenção."
         },

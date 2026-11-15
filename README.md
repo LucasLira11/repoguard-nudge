@@ -30,7 +30,7 @@ O esperado é 242 testes aprovados e 3 pulados:
 - os dois testes de link simbólico de arquivo, que exigem privilégio no Windows;
 - a integração com Docker real, que só roda com `REPOGUARD_DOCKER_IT=1`.
 
-Para rodar também a integração com Docker real, que baixa `node:20-slim` (no PowerShell):
+Para rodar também a integração com Docker real, que baixa `node:22` (no PowerShell):
 
 ```powershell
 $env:REPOGUARD_DOCKER_IT="1"; npm test
@@ -93,7 +93,7 @@ Todas têm `scope: application`: só valem nas configurações de **usuário**. 
 | `repoguard.grupo` | vazio | Rótulo do grupo; se vazio, usa o modo |
 | `repoguard.desafioId` | vazio | Nome exato da pasta do desafio. Se definido, **só são gravados** eventos dessa pasta e da janela em que ela está aberta; outros projetos ficam de fora. Se vazio, grava eventos de qualquer pasta e usa o nome da pasta aberta como identificador |
 | `repoguard.caminhoRegistro` | vazio | Caminho **absoluto** do `.jsonl` (ou de uma pasta). Se vazio, usa o armazenamento global da extensão |
-| `repoguard.imagemContainer` | `node:20-slim` | Imagem Docker do sandbox |
+| `repoguard.imagemContainer` | `node:22` (troca sozinha conforme o projeto: Node, Python, Go, Rust) | Imagem Docker do sandbox |
 | `repoguard.comandoContainer` | `docker` | `docker` ou `podman` (alternativa gratuita, aceita os mesmos comandos) |
 
 Os pesos do motor ficam em `config/weights.json` e podem ser recalibrados sem recompilar. Esse arquivo vem com a extensão, nunca do repositório analisado.

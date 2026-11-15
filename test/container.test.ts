@@ -96,6 +96,15 @@ describe('buildDockerArgs', () => {
     expect(args.filter((a) => a === '-v')).toHaveLength(1);
   });
 
+  it('sessão interativa sobe em segundo plano com as mesmas proteções', () => {
+    const args = buildDockerArgs({ ...base, command: 'sleep infinity', detached: true, grants: [] });
+    expect(args.slice(0, 3)).toEqual(['run', '-d', '--rm']);
+    expect(args).toContain('--security-opt=no-new-privileges');
+    expect(args).toContain('--cap-drop=NET_RAW');
+    expect(args.filter((a) => a === '-v')).toHaveLength(1);
+    expect(buildDockerArgs({ ...base, grants: [] })).not.toContain('-d');
+  });
+
   it('cada liberação vira exatamente uma flag', () => {
     const args = buildDockerArgs({
       ...base,

@@ -9,7 +9,8 @@ import {
   sensitiveHostPathWarning,
   validateGrant,
 } from './container';
-import { AnalysisResult, ExtensionSettings, ReleaseKind, TelemetryEventName } from './types';
+import { detectProjectHints, diagnoseFailure, pickImage, suggestInstallCommand } from './projectHints';
+import { AnalysisResult,ExtensionSettings, ReleaseKind, TelemetryEventName } from './types';
 
 /**
  * Interface da contenção: executar no sandbox e pedir liberações.
@@ -31,6 +32,8 @@ const RELEASE_LABELS: Record<ReleaseKind, string> = {
 export class SandboxController implements vscode.Disposable {
   private readonly sessions = new Map<string, SandboxSession>();
   private output: vscode.OutputChannel | undefined;
+  /** Terminais abertos dentro do container interativo, por pasta. */
+  private readonly terminals = new Map<string, Set<vscode.Terminal>>();
 
   constructor(
     private readonly getSettings: () => ExtensionSettings,
@@ -49,6 +52,9 @@ export class SandboxController implements vscode.Disposable {
           ),
         ),
       ),
+      vscode.commands.registerCommand('repoguard.abrirSandboxInterativo', () => this.guard(() => this.openInteractive())),
+      vscode.commands.registerCommand('repoguard.encerrarSandboxInterativo', () => this.guard(() => this.closeInteractive())),
+      vscode.window.onDidCloseTerminal((terminal) => this.onTerminalClosed(terminal)),
       vscode.commands.registerCommand('repoguard.recriarCopia', () => this.guard(() => this.recreateCopy())),
       vscode.commands.registerCommand('repoguard.liberarPorta', () => this.guard(() => this.requestPort())),
       vscode.commands.registerCommand('repoguard.liberarPasta', () => this.guard(() => this.requestFolder())),
@@ -103,7 +109,7 @@ export class SandboxController implements vscode.Disposable {
       session = new SandboxSession(folder.uri.fsPath);
       this.sessions.set(key, session);
     }
-    session.image = this.getSettings().imagemContainer;
+    session.image = pickImage(this.getSettings().imagemContainer, detectProjectHints(folder.uri.fsPath));
     session.docker = cliFor(this.getSettings().comandoContainer);
     return session;
   }
@@ -119,7 +125,7 @@ export class SandboxController implements vscode.Disposable {
     const command = await vscode.window.showInputBox({
       title: 'Executar em sandbox',
       prompt: 'O comando roda num container com uma cópia do projeto, sem acesso aos seus arquivos, chaves ou variáveis.',
-      value: preset ?? 'npm install',
+      value: preset === undefined || preset === 'npm install' ? suggestInstallCommand(detectProjectHints(folder.uri.fsPath)) : preset,
     });
     if (command === undefined || command.trim() === '') {
       return;
@@ -129,14 +135,28 @@ export class SandboxController implements vscode.Disposable {
     out.show(true);
     out.appendLine(`\n$ ${command}   [container ${session.image}${describeGrants(session.concessoes)}]`);
 
+    // Guarda só o fim da saída, para explicar a falha sem acumular tudo.
+    let tail = '';
     const result = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'RepoGuard: executando no container', cancellable: true },
       (_progress, token) => {
         const controller = new AbortController();
         token.onCancellationRequested(() => controller.abort());
-        return session.run(command, { onOutput: (chunk) => out.append(chunk), signal: controller.signal });
+        return session.run(command, {
+          onOutput: (chunk) => {
+            out.append(chunk);
+            tail = (tail + chunk).slice(-8000);
+          },
+          signal: controller.signal,
+        });
       },
     );
+    if (result.executado && !result.cancelado && result.codigoSaida !== 0) {
+      const dica = diagnoseFailure(tail, detectProjectHints(folder.uri.fsPath), command);
+      if (dica !== undefined) {
+        out.appendLine(`[RepoGuard] Dica: ${dica}`);
+      }
+    }
 
     this.record('sandbox_executado', {
       origem,
@@ -147,6 +167,85 @@ export class SandboxController implements vscode.Disposable {
       concessoes: session.concessoes.map((g) => g.tipo),
     });
     this.reportResult(result, 'no container');
+  }
+
+  // ------------------------------------------------- sessão interativa
+
+  /**
+   * Abre um terminal DENTRO do container: o projeto ganha um ambiente isolado
+   * e persistente (instalar, rodar, testar) sem tocar na máquina do usuário.
+   * O container fica de pé até o último terminal ser fechado.
+   */
+  async openInteractive(): Promise<void> {
+    const folder = await this.pickFolder();
+    if (folder === undefined) {
+      return;
+    }
+    const session = this.session(folder);
+    const out = this.channel();
+    const started = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'RepoGuard: preparando o ambiente isolado' },
+      () => session.startInteractive({ onOutput: (chunk) => out.append(chunk) }),
+    );
+    if (!started.ok) {
+      out.appendLine(`[RepoGuard] Não foi possível abrir o ambiente isolado. ${started.motivo}`);
+      const guia = 'Como habilitar o sandbox';
+      void vscode.window
+        .showWarningMessage(`RepoGuard: não foi possível abrir o ambiente isolado. ${started.motivo}`, ...(started.semRuntime === true ? [guia] : []))
+        .then((choice) => (choice === guia ? vscode.commands.executeCommand('repoguard.guiaInstalacao') : undefined));
+      return;
+    }
+    const shellArgs = session.interactiveShellArgs();
+    if (shellArgs === undefined) {
+      return;
+    }
+    const key = folder.uri.toString();
+    const terminal = vscode.window.createTerminal({
+      name: `RepoGuard: ambiente isolado (${folder.name})`,
+      shellPath: session.docker.command,
+      shellArgs,
+    });
+    const set = this.terminals.get(key) ?? new Set<vscode.Terminal>();
+    set.add(terminal);
+    this.terminals.set(key, set);
+    terminal.show();
+    if (started.novo) {
+      out.appendLine(`\n[RepoGuard] Ambiente isolado aberto [container ${session.image}${describeGrants(session.concessoes)}].`);
+      this.record('sandbox_executado', { origem: 'interativo', imagem: session.image, concessoes: session.concessoes.map((g) => g.tipo) });
+      void vscode.window.showInformationMessage(
+        'RepoGuard: ambiente isolado aberto. Dentro do terminal, /workspace é uma cópia do projeto: o seu computador, suas chaves e variáveis não estão acessíveis. Para abrir um servidor no navegador, libere a porta antes e use 0.0.0.0 como host. Fechar o último terminal encerra o ambiente.',
+      );
+    }
+  }
+
+  /** Derruba o container interativo, mesmo com terminais abertos. */
+  async closeInteractive(): Promise<void> {
+    const folder = await this.pickFolder();
+    if (folder === undefined) {
+      return;
+    }
+    const key = folder.uri.toString();
+    const session = this.sessions.get(key);
+    if (session === undefined || !session.interativoAtivo) {
+      void vscode.window.showInformationMessage('RepoGuard: não há ambiente isolado aberto.');
+      return;
+    }
+    await session.stopInteractive();
+    for (const terminal of this.terminals.get(key) ?? []) {
+      terminal.dispose();
+    }
+    this.terminals.delete(key);
+    void vscode.window.showInformationMessage('RepoGuard: ambiente isolado encerrado. A cópia do projeto foi mantida.');
+  }
+
+  private onTerminalClosed(terminal: vscode.Terminal): void {
+    for (const [key, set] of this.terminals) {
+      if (set.delete(terminal) && set.size === 0) {
+        this.terminals.delete(key);
+        void this.sessions.get(key)?.stopInteractive();
+        this.channel().appendLine('[RepoGuard] Último terminal fechado: ambiente isolado encerrado (a cópia foi mantida).');
+      }
+    }
   }
 
   /** Descarta a cópia isolada; o próximo comando copia o projeto do zero. */
@@ -233,10 +332,13 @@ export class SandboxController implements vscode.Disposable {
       this.record('liberacao_negada', { tipo: grant.tipo, ...detalhes });
       return;
     }
-    this.session(folder).addGrant(grant);
+    const session = this.session(folder);
+    session.addGrant(grant);
     this.record('liberacao_concedida', { tipo: grant.tipo, ...detalhes });
     void vscode.window.showInformationMessage(
-      `RepoGuard: liberação concedida. Ela vale para os próximos comandos no sandbox de "${folder.name}".`,
+      session.interativoAtivo
+        ? `RepoGuard: liberação concedida, mas o ambiente isolado de "${folder.name}" já está aberto. Encerre-o (RepoGuard: Encerrar ambiente isolado) e abra de novo para ela valer.`
+        : `RepoGuard: liberação concedida. Ela vale para os próximos comandos no sandbox de "${folder.name}".`,
     );
   }
 

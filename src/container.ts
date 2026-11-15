@@ -23,7 +23,7 @@ import { ReleaseRequest } from './types';
  * Isso fica documentado no README como limitação.
  */
 
-export const DEFAULT_IMAGE = 'node:20-slim';
+export const DEFAULT_IMAGE = 'node:22';
 export const CONTAINER_WORKDIR = '/workspace';
 
 /**
@@ -414,6 +414,8 @@ export interface DockerRunSpec {
   /** "uid:gid" no Linux, para que os arquivos criados na cópia sejam do usuário. */
   hostUser?: string;
   runtime?: ContainerRuntime;
+  /** Sobe em segundo plano (sessão interativa): `docker run -d`. */
+  detached?: boolean;
 }
 
 /**
@@ -424,6 +426,7 @@ export interface DockerRunSpec {
 export function buildDockerArgs(spec: DockerRunSpec): string[] {
   const args = [
     'run',
+    ...(spec.detached === true ? ['-d'] : []),
     '--rm',
     '--init',
     '--name',
@@ -543,6 +546,8 @@ export class SandboxSession {
   private running = 0;
   /** Serializa a preparação da cópia entre comandos disparados ao mesmo tempo. */
   private prepQueue: Promise<unknown> = Promise.resolve();
+  /** Nome do container da sessão interativa, se houver um de pé. */
+  private interactive: string | undefined;
 
   constructor(
     readonly workspaceDir: string,
@@ -561,6 +566,11 @@ export class SandboxSession {
 
   get emExecucao(): number {
     return this.running;
+  }
+
+  /** Há um container interativo de pé (liberações novas só valem ao reabri-lo). */
+  get interativoAtivo(): boolean {
+    return this.interactive !== undefined;
   }
 
   addGrant(grant: ContainerGrant): void {
@@ -674,7 +684,93 @@ export class SandboxSession {
     }
   }
 
+  /**
+   * Sobe (ou reaproveita) um container que fica de pé, com a cópia isolada
+   * montada, para o usuário abrir terminais dentro dele. Mesmas proteções e
+   * liberações do `run`. Enquanto estiver de pé conta como "rodando": a cópia
+   * não é ressincronizada nem apagada por baixo dele.
+   */
+  async startInteractive(
+    opts: RunOptions = {},
+  ): Promise<{ ok: true; nome: string; novo: boolean } | { ok: false; motivo: string; semRuntime?: boolean }> {
+    if (this.interactive !== undefined) {
+      return { ok: true, nome: this.interactive, novo: false };
+    }
+    if (!isValidImage(this.image)) {
+      return { ok: false, motivo: `Imagem de container inválida: "${this.image}".` };
+    }
+    const status = await checkDocker(this.docker);
+    if (!status.disponivel) {
+      return { ok: false, semRuntime: true, motivo: status.motivo ?? 'Docker indisponível.' };
+    }
+    const prepared = this.prepQueue.then(() => this.prepareCopy(opts));
+    this.prepQueue = prepared.catch(() => undefined);
+    const copy = await prepared;
+
+    const nome = `repoguard-${crypto.randomBytes(6).toString('hex')}`;
+    const user = hostUser();
+    const args = buildDockerArgs({
+      copyDir: copy.dir,
+      image: this.image,
+      command: 'sleep infinity',
+      grants: this.grants,
+      containerName: nome,
+      detached: true,
+      runtime: this.docker.runtime ?? 'docker',
+      ...(user !== undefined ? { hostUser: user } : {}),
+    });
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const grant of this.grants) {
+      if (grant.tipo === 'variavel') {
+        env[grant.nome] = grant.valor;
+      }
+    }
+    let saida = '';
+    const result = await runProcess(this.docker.command, [...(this.docker.baseArgs ?? []), ...args], {
+      env,
+      onOutput: (c) => {
+        saida += c;
+      },
+    });
+    if (!result.executado || result.codigoSaida !== 0) {
+      return { ok: false, motivo: (result.motivo ?? saida.trim()) || 'Não foi possível subir o container.' };
+    }
+    this.interactive = nome;
+    this.running++;
+    return { ok: true, nome, novo: true };
+  }
+
+  /** Argumentos para abrir um shell dentro do container interativo (terminal do VS Code). */
+  interactiveShellArgs(): string[] | undefined {
+    if (this.interactive === undefined) {
+      return undefined;
+    }
+    return [
+      ...(this.docker.baseArgs ?? []),
+      'exec',
+      '-it',
+      '-w',
+      CONTAINER_WORKDIR,
+      this.interactive,
+      'sh',
+      '-c',
+      'command -v bash >/dev/null && exec bash || exec sh',
+    ];
+  }
+
+  /** Derruba o container interativo (o --rm o apaga). A cópia continua. */
+  async stopInteractive(): Promise<void> {
+    const nome = this.interactive;
+    if (nome === undefined) {
+      return;
+    }
+    this.interactive = undefined;
+    this.running = Math.max(0, this.running - 1);
+    await runProcess(this.docker.command, [...(this.docker.baseArgs ?? []), 'rm', '-f', nome], { env: process.env });
+  }
+
   async dispose(): Promise<void> {
+    await this.stopInteractive();
     await this.resetCopy(true);
   }
 }
