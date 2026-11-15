@@ -92,7 +92,7 @@ Siga o guia oficial da sua distribuição: <https://docs.docker.com/engine/insta
 1. Deixe o Docker Desktop ou o Podman Desktop **aberto**.
 2. No VS Code, aperte **Ctrl+Shift+P** e rode **RepoGuard: Verificar ambiente**.
 3. Se ele oferecer, clique em **Baixar agora** para baixar a imagem do sandbox (cerca de 70 MB, só uma vez).
-4. Pronto: o botão **Executar em sandbox** do painel passa a funcionar.
+4. Pronto: o botão **Abrir ambiente isolado** do painel passa a funcionar.
 
 ## Problemas comuns
 

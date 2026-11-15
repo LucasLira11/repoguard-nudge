@@ -51,11 +51,6 @@
         "category": "RepoGuard"
       },
       {
-        "command": "repoguard.executarSandbox",
-        "title": "Executar comando em sandbox",
-        "category": "RepoGuard"
-      },
-      {
         "command": "repoguard.abrirSandboxInterativo",
         "title": "Abrir ambiente isolado (terminal dentro do container)",
         "category": "RepoGuard"
@@ -109,10 +104,6 @@
         },
         {
           "command": "repoguard.mostrarPainel",
-          "when": "config.repoguard.modo == experimental"
-        },
-        {
-          "command": "repoguard.executarSandbox",
           "when": "config.repoguard.modo == experimental"
         },
         {

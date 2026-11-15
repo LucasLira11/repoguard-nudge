@@ -181,7 +181,7 @@ export class EvidencePanel implements vscode.Disposable {
       }
       case 'sandbox':
         this.usedSandbox = true;
-        await vscode.commands.executeCommand('repoguard.executarSandbox', { origem: 'painel' });
+        await vscode.commands.executeCommand('repoguard.abrirSandboxInterativo', { origem: 'painel' });
         break;
       case 'cancelar':
         this.closeVia = 'botao';
@@ -212,7 +212,7 @@ export class EvidencePanel implements vscode.Disposable {
     this.render();
     void vscode.window.showInformationMessage(
       status.disponivel
-        ? 'RepoGuard: sandbox disponível. Você já pode usar "Executar em sandbox".'
+        ? 'RepoGuard: sandbox disponível. Você já pode usar "Abrir ambiente isolado".'
         : `RepoGuard: o sandbox continua indisponível. ${status.motivo ?? ''}`,
     );
   }

@@ -316,12 +316,12 @@ export function renderPanelHtml(model: PanelModel, opts: { nonce: string }): str
   <p class="resumo">${escapeHtml(resultado.justificativa)}</p>
   <div class="chips">${resultado.detalhamento.familias.map(chip).join('')}</div>
   ${avisoFora}
-  <p class="protecao">Nada deste repositório foi executado. Se você rodar o projeto pelo sandbox, ele funciona
-    numa cópia isolada, sem acesso às suas chaves, senhas e arquivos pessoais.</p>
+  <p class="protecao">Nada deste repositório foi executado. Se você rodar o projeto pelo ambiente isolado, ele funciona
+    numa cópia dentro de um container, sem acesso às suas chaves, senhas e arquivos pessoais.</p>
   ${avisoSandbox}
   <div class="acoes">
     ${first !== undefined ? `<button data-action="inspecionar" data-id="${escapeHtml(first.id)}">Inspecionar código</button>` : ''}
-    <button data-action="sandbox">Executar em sandbox</button>
+    <button data-action="sandbox">Abrir ambiente isolado</button>
     <button class="secundario" data-action="cancelar">Cancelar</button>
   </div>
   ${groups.map(renderGroup).join('')}

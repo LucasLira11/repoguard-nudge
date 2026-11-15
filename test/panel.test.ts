@@ -130,7 +130,7 @@ describe('conteúdo', () => {
       ev('EXEC_AUTOMATICA', '.vscode/tasks.json', 9, { foraDaContencao: true }),
     ]);
     expect(html).toContain('data-action="inspecionar" data-id="regra-EXEC_AUTOMATICA@.vscode/tasks.json:9:1">Inspecionar código');
-    expect(html).toContain('data-action="sandbox">Executar em sandbox');
+    expect(html).toContain('data-action="sandbox">Abrir ambiente isolado');
     expect(html).toContain('data-action="cancelar">Cancelar');
     expect(html).toContain('Não clique em "Confiar"');
   });

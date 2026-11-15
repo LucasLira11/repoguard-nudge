@@ -13,10 +13,10 @@ Extensão do VS Code, artefato de um trabalho acadêmico de segurança, contra o
 | Para | Precisa de |
 |---|---|
 | Usar a extensão | VS Code 1.93 ou mais recente |
-| Executar em sandbox | Docker Desktop (Windows/macOS), Docker Engine (Linux) ou Podman, **instalado e rodando** |
+| Ambiente isolado | Docker Desktop (Windows/macOS), Docker Engine (Linux) ou Podman, **instalado e rodando** |
 | Desenvolver e testar | Node.js 20 ou mais recente |
 
-Sem Docker, a análise, o painel e o registro funcionam normalmente. Ao pedir para executar em sandbox, a extensão avisa que **nada foi executado** e por quê. Ela nunca passa a rodar o comando direto na sua máquina. Veja [Garantindo o Docker](#garantindo-o-docker).
+Sem Docker, a análise, o painel e o registro funcionam normalmente. Ao pedir o ambiente isolado, a extensão avisa que **não foi possível abri-lo** e por quê. Ela nunca passa a rodar o comando direto na sua máquina. Veja [Garantindo o Docker](#garantindo-o-docker).
 
 ## Desenvolvimento
 
@@ -54,7 +54,7 @@ $env:REPOGUARD_DOCKER_IT="1"; npm test
 | Alerta | Perfil `adversarial-postinstall` | Painel abre sozinho: 6 evidências, nível ALTO, Base64 decodificado ao lado do original |
 | Execução fora do container | Perfil `adversarial-tasks-json` | Painel com aviso "Não clique em Confiar" no topo |
 | Inspecionar | Botão **Inspecionar código** ou o link "linha N" | Arquivo abre na linha, destacada |
-| Sandbox | Botão **Executar em sandbox** → `npm install` | Com Docker: o marcador `CANARIO-POSTINSTALL-EXECUTADO.txt` aparece só na cópia isolada, **não** na pasta aberta. Sem Docker: aviso de que nada foi executado |
+| Sandbox | Botão **Abrir ambiente isolado** → no terminal que abre, `npm install` e `ls` | Com Docker: o marcador `CANARIO-POSTINSTALL-EXECUTADO.txt` aparece no `ls` (dentro do container), **não** no Explorer da pasta aberta. Sem Docker: aviso de que o ambiente não pôde ser aberto |
 | Liberações | Paleta (Ctrl+Shift+P) → "RepoGuard: Solicitar liberação de…" | Um diálogo por liberação. O hospedeiro exige digitar o nome da pasta |
 | Modo controle | Configurações de **usuário**: `repoguard.modo` = `controle` | Nada visível (nem painel, nem comandos, nem canal no Output). O registro continua |
 | Configuração hostil | Na fixture, crie `.vscode/settings.json` com `"repoguard.modo": "controle"` | Ignorado: a extensão continua em modo experimental |
@@ -62,9 +62,11 @@ $env:REPOGUARD_DOCKER_IT="1"; npm test
 ## Usando o sandbox no dia a dia
 
 1. **Edite o código normalmente** no VS Code. Os arquivos que você edita são os do projeto real.
-2. **Rode comandos pelo sandbox:** Ctrl+Shift+P → **RepoGuard: Executar comando em sandbox** (`npm install`, `npm start`, `npm test`…). O primeiro comando cria a cópia isolada. Antes de cada comando seguinte, os arquivos que você editou são enviados para ela.
-3. **Aplicações web:** antes do `npm start`, use **RepoGuard: Solicitar liberação de porta** e abra `http://localhost:<porta>` no navegador.
-4. **Recomeçar do zero:** **RepoGuard: Recriar cópia do sandbox** descarta a cópia. Depois, rode a instalação das dependências de novo.
+2. **Abra o ambiente isolado:** botão **Abrir ambiente isolado** do painel, ou Ctrl+Shift+P → **RepoGuard: Abrir ambiente isolado**. Abre um terminal que já está dentro do container, na pasta `/workspace` (uma cópia do projeto). Ali você digita normalmente: `npm install`, `npm run dev`, `npm test`…
+3. **Edições:** ao abrir o ambiente, os arquivos que você editou são enviados para a cópia. Edições feitas com o ambiente já aberto só chegam lá quando você o encerra e abre de novo.
+4. **Aplicações web:** antes de abrir o ambiente, use **RepoGuard: Solicitar liberação de porta** e, dentro do container, rode o servidor com host `0.0.0.0`. Depois abra `http://localhost:<porta>` no navegador.
+5. **Fechar:** feche o terminal ou use **RepoGuard: Encerrar ambiente isolado**. A cópia é mantida para a próxima vez.
+6. **Recomeçar do zero:** **RepoGuard: Recriar cópia do sandbox** descarta a cópia. Depois, rode a instalação das dependências de novo.
 
 A cópia é de **mão única**: o que o código faz dentro do container (`node_modules`, `dist/`, arquivos alterados) **não volta** para o projeto. Por isso o `node_modules` não aparece na pasta real, e o autocompletar do VS Code não enxerga os tipos das dependências. É o preço do isolamento: um `postinstall` malicioso não consegue escrever nada no projeto nem na sua máquina.
 
@@ -134,7 +136,7 @@ Uma linha JSON por evento:
 | `painel_exibido` | pontuação, nível, nº de evidências, famílias |
 | `painel_cancelado` | `via` (`botao`, `aba` ou `janela`), tempo com o painel aberto, evidências inspecionadas |
 | `evidencia_inspecionada` | id, família, arquivo, linha |
-| `sandbox_executado` | origem (`painel` ou `comando`), comando, código de saída, liberações ativas |
+| `sandbox_executado` | ambiente isolado aberto: origem (`painel` ou `comando`), imagem, liberações ativas |
 | `liberacao_solicitada` / `liberacao_concedida` / `liberacao_negada` | tipo; na negada, o motivo |
 | `execucao_hospedeiro` | origem: `terminal` (com o comando), `tarefa`, `depurador`, `liberacao` ou `arquivos` (apareceu `node_modules` ou lockfile na pasta real, com o `indicio`) |
 
