@@ -1044,7 +1044,9 @@ class JsVisitor {
         'caminho-sensivel',
         'ACESSO_SENSIVEL',
         offset,
-        `Menciona ${s.rotulo}, um lugar que um script de projeto não tem motivo para ler.`,
+        s.contextual
+          ? `Cita ${s.rotulo}. Ler o .env do próprio projeto é comum; só pesa se o mesmo arquivo tiver outro sinal de risco.`
+          : `Menciona ${s.rotulo}, um lugar que um script de projeto não tem motivo para ler.`,
         s.contextual ? { contextual: true } : {},
       );
     }

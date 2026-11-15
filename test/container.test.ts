@@ -140,6 +140,25 @@ describe('copyWorkspace', () => {
     expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe('{}');
   });
 
+  it('não copia pastas de cache e de resultado de testes (ex.: .next com centenas de MB)', async () => {
+    const root = repo({
+      'package.json': '{}',
+      'src/page.tsx': 'x',
+      '.next/cache/webpack/pacote.pack': 'x',
+      'coverage/lcov.info': 'x',
+      'test-results/saida.json': 'x',
+      '.turbo/log': 'x',
+    });
+    const copy = await copyWorkspace(root);
+    dirs.push(copy.dir);
+    const exists = (rel: string): boolean => fs.existsSync(path.join(copy.dir, rel));
+    expect(exists('src/page.tsx')).toBe(true);
+    for (const pasta of ['.next', 'coverage', 'test-results', '.turbo']) {
+      expect(exists(pasta)).toBe(false);
+    }
+    expect(copy.arquivos).toBe(2);
+  });
+
   it('recusa repositórios acima do limite e apaga a cópia parcial', async () => {
     const root = repo({ 'a.txt': '1', 'b.txt': '2', 'c.txt': '3' });
     const original = COPY_LIMITS.maxFiles;

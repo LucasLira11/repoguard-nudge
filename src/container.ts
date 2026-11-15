@@ -26,7 +26,37 @@ import { ReleaseRequest } from './types';
 export const DEFAULT_IMAGE = 'node:20-slim';
 export const CONTAINER_WORKDIR = '/workspace';
 
-const EXCLUDED_DIRS = new Set(['node_modules', '.git']);
+/**
+ * Pastas que não vão para a cópia isolada. Além de node_modules e .git, as
+ * pastas de cache e de resultado que as ferramentas recriam sozinhas: num
+ * projeto Next.js real, só a .next tinha 848 MB e estourava o limite da
+ * cópia, impedindo o sandbox de rodar. Dentro do container elas são geradas
+ * de novo por npm install, next build, os testes etc.
+ */
+export const EXCLUDED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  // Cache e saída de frameworks
+  '.next',
+  '.nuxt',
+  '.output',
+  '.svelte-kit',
+  '.astro',
+  '.angular',
+  '.expo',
+  '.docusaurus',
+  '.vercel',
+  '.netlify',
+  '.turbo',
+  '.parcel-cache',
+  '.cache',
+  // Resultados de testes e cobertura
+  'coverage',
+  '.nyc_output',
+  'test-results',
+  'playwright-report',
+  'blob-report',
+]);
 export const COPY_LIMITS = { maxFiles: 50_000, maxBytes: 500 * 1024 * 1024 };
 
 /** Liberações que se aplicam ao container (a de hospedeiro não é uma flag: é sair dele). */

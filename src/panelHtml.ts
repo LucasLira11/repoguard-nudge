@@ -136,6 +136,20 @@ function decodedLabel(e: Evidence): string {
   return 'Decodificado';
 }
 
+/**
+ * Etiqueta para evidências que não pesam sozinhas, para o leitor entender por
+ * que um painel cheio de itens pode estar no nível baixo.
+ */
+function weightTag(e: Evidence): string {
+  if (e.alcance === 'manual') {
+    return '<span class="tag tag-neutra">script manual: peso menor</span>';
+  }
+  if (e.contextual === true) {
+    return '<span class="tag tag-neutra">só pesa junto de outros sinais</span>';
+  }
+  return '';
+}
+
 function renderEvidence(e: Evidence): string {
   const id = escapeHtml(e.id);
   const original = `<pre class="trecho">${escapeHtml(e.trecho)}</pre>`;
@@ -151,7 +165,7 @@ function renderEvidence(e: Evidence): string {
       <div class="codigo">
         <div class="local">
           <button class="link" data-action="inspecionar" data-id="${id}" title="Abrir no editor">linha ${e.linha}</button>
-          ${chip(e.familia)}
+          ${chip(e.familia)}${weightTag(e)}
         </div>
         ${code}
       </div>
@@ -170,6 +184,8 @@ function renderGroup(g: FileGroup): string {
     </section>`;
 }
 
+const ICON_OK = `<svg class="icone" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" d="M8 1.2l5.5 2v4.1c0 3.3-2.3 6.1-5.5 7.3-3.2-1.2-5.5-4-5.5-7.3V3.2z"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5.4 8.1l1.8 1.8 3.5-3.6"/></svg>`;
+
 const ICON = `<svg class="icone" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8.6 1.5a.7.7 0 0 0-1.2 0L.6 13.7a.7.7 0 0 0 .6 1h13.6a.7.7 0 0 0 .6-1L8.6 1.5zM8 5c.4 0 .7.3.7.7v3.8a.7.7 0 0 1-1.4 0V5.7c0-.4.3-.7.7-.7zm0 8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8z"/></svg>`;
 
 const CONTAINER_ICON = `<svg class="cartao-icone" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" d="M8 1.5l6 3.25v6.5L8 14.5l-6-3.25v-6.5zM2 4.75L8 8l6-3.25M8 8v6.5"/></svg>`;
@@ -180,6 +196,8 @@ const STYLE = `
   header { display: flex; gap: 14px; align-items: center; padding: 18px 0 8px; }
   .icone { width: 40px; height: 40px; flex: none; color: var(--vscode-editorWarning-foreground); }
   .nivel-ALTO .icone { color: var(--vscode-errorForeground); }
+  .nivel-BAIXO .icone { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+  .tag-neutra { border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); }
   h1 { font-size: 1.6em; margin: 0; }
   .sub { margin: 2px 0 0; color: var(--vscode-descriptionForeground); }
   .resumo { font-size: 1.05em; max-width: 72em; }
@@ -248,6 +266,8 @@ const SCRIPT = `
 export function renderPanelHtml(model: PanelModel, opts: { nonce: string }): string {
   const { resultado } = model;
   const groups = groupByFile(resultado);
+  // Aberto à mão abaixo do limiar: nada de ícone de alerta, as evidências são só para conferência.
+  const baixo = resultado.nivel === 'BAIXO';
   const total = resultado.evidencias.length;
   const fora = groups.filter((g) => g.foraDaContencao);
   const first = groups[0]?.evidencias[0];
@@ -287,10 +307,10 @@ export function renderPanelHtml(model: PanelModel, opts: { nonce: string }): str
 </head>
 <body class="nivel-${resultado.nivel}">
   <header>
-    ${ICON}
+    ${baixo ? ICON_OK : ICON}
     <div>
-      <h1>${escapeHtml(evidenceCountTitle(total))}</h1>
-      <p class="sub">em <strong>${escapeHtml(model.pasta)}</strong> · nível ${escapeHtml(resultado.nivel)} · pontuação ${resultado.pontuacao}</p>
+      <h1>${baixo ? 'Sem risco relevante' : escapeHtml(evidenceCountTitle(total))}</h1>
+      <p class="sub">${baixo ? `${escapeHtml(evidenceCountTitle(total).replace(/encontradas?$/, 'para conferência'))} · ` : ''}em <strong>${escapeHtml(model.pasta)}</strong> · nível ${escapeHtml(resultado.nivel)} · pontuação ${resultado.pontuacao}</p>
     </div>
   </header>
   <p class="resumo">${escapeHtml(resultado.justificativa)}</p>

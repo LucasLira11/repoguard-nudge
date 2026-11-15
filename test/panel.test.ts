@@ -25,7 +25,21 @@ describe('título e agrupamento', () => {
   it('usa singular e plural', () => {
     expect(evidenceCountTitle(1)).toBe('1 evidência encontrada');
     expect(evidenceCountTitle(3)).toBe('3 evidências encontradas');
-    expect(render([ev('EXEC_SISTEMA', 'a.js', 1), ev('SAIDA_REDE', 'b.js', 2)])).toContain('<h1>2 evidências encontradas</h1>');
+    // Acima do limiar: o título conta as evidências.
+    expect(render([ev('ACESSO_SENSIVEL', 's.js', 1), ev('SAIDA_REDE', 's.js', 2)])).toContain('<h1>2 evidências encontradas</h1>');
+  });
+
+  it('abaixo do limiar, sem ícone de alerta: título tranquilo e evidências para conferência', () => {
+    const html = render([
+      ev('EXEC_SISTEMA', 'a.js', 1, { alcance: 'manual' }),
+      ev('ACESSO_SENSIVEL', 'b.js', 2, { contextual: true }),
+    ]);
+    expect(html).toContain('<h1>Sem risco relevante</h1>');
+    expect(html).toContain('2 evidências para conferência');
+    expect(html).toContain('class="nivel-BAIXO"');
+    expect(html).not.toContain('M8.6 1.5'); // desenho do triângulo de alerta
+    expect(html).toContain('script manual: peso menor');
+    expect(html).toContain('só pesa junto de outros sinais');
   });
 
   it('agrupa por arquivo: fora da contenção primeiro, depois a correlação', () => {
