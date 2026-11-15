@@ -48,13 +48,18 @@ export async function runAnalysis(
     const jobs: Array<() => Evidence[]> = [];
     for (const artifact of collection.artifacts) {
       if (artifact.kind === 'script') {
-        jobs.push(() => [...analyzeJavaScript(artifact.path, artifact.content), ...implicitLoadEvidence(artifact)]);
+        jobs.push(() => [
+          ...analyzeJavaScript(artifact.path, artifact.content, undefined, artifact.alcance),
+          ...implicitLoadEvidence(artifact),
+        ]);
       } else if (artifact.kind === 'shell-script') {
-        jobs.push(() => analyzeShell(artifact.path, artifact.content));
+        jobs.push(() => analyzeShell(artifact.path, artifact.content, artifact.alcance));
       }
     }
     for (const inline of manifests.scriptsEmbutidos) {
-      jobs.push(() => analyzeJavaScript(inline.arquivo, inline.codigo, { linha: inline.linha, coluna: inline.coluna }));
+      jobs.push(() =>
+        analyzeJavaScript(inline.arquivo, inline.codigo, { linha: inline.linha, coluna: inline.coluna }, inline.alcance),
+      );
     }
 
     for (const job of jobs) {

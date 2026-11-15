@@ -62,7 +62,8 @@ describe('repositórios de teste: resultado esperado', () => {
     expect(shouldAlert(r)).toBe(false);
     // As evidências continuam listadas, para quando outro sinal abrir o painel.
     const contextuais = r.evidencias.filter((e) => e.contextual === true).map((e) => e.id.split('@')[0]);
-    expect(contextuais.sort()).toEqual(['npm-prepare', 'process-env-segredo']);
+    // A URL do serviço, escrita no código, também é contextual: quem pesa é o fetch.
+    expect(contextuais.sort()).toEqual(['npm-prepare', 'process-env-segredo', 'url-desconhecida']);
   });
 
   // ------------------------------------------- execução fora do container

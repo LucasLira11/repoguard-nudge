@@ -1,7 +1,7 @@
 import { ParserOptions, ParserPlugin, parse } from '@babel/parser';
 import traverse, { NodePath, Scope, Visitor } from '@babel/traverse';
 import * as t from '@babel/types';
-import { CollectedArtifact, Evidence, Family } from '../types';
+import { Alcance, CollectedArtifact, Evidence, Family } from '../types';
 import {
   AI_AGENT_BYPASS_EXPLICACAO,
   TextIndex,
@@ -104,14 +104,17 @@ export function analyzeScripts(artifacts: CollectedArtifact[], inline: InlineScr
   const out: Evidence[] = [];
   for (const artifact of artifacts) {
     if (artifact.kind === 'script') {
-      out.push(...analyzeJavaScript(artifact.path, artifact.content), ...implicitLoadEvidence(artifact));
+      out.push(
+        ...analyzeJavaScript(artifact.path, artifact.content, undefined, artifact.alcance),
+        ...implicitLoadEvidence(artifact),
+      );
     } else if (artifact.kind === 'shell-script') {
-      out.push(...analyzeShell(artifact.path, artifact.content));
+      out.push(...analyzeShell(artifact.path, artifact.content, artifact.alcance));
     }
   }
   for (const script of inline) {
     out.push(
-      ...analyzeJavaScript(script.arquivo, script.codigo, { linha: script.linha, coluna: script.coluna }),
+      ...analyzeJavaScript(script.arquivo, script.codigo, { linha: script.linha, coluna: script.coluna }, script.alcance),
     );
   }
   return dedupeEvidence(out);
@@ -126,6 +129,7 @@ class Reporter {
     readonly arquivo: string,
     code: string,
     private readonly base?: { linha: number; coluna: number },
+    private readonly alcance?: Alcance,
   ) {
     this.index = new TextIndex(code);
   }
@@ -142,7 +146,16 @@ class Reporter {
       return;
     }
     this.perRule.set(regra, count + 1);
-    const input = { regra, familia, arquivo: this.arquivo, index: this.index, offset, explicacao, ...extra };
+    const input = {
+      regra,
+      familia,
+      arquivo: this.arquivo,
+      index: this.index,
+      offset,
+      explicacao,
+      ...(this.alcance !== undefined ? { alcance: this.alcance } : {}),
+      ...extra,
+    };
     this.evidencias.push(makeEvidence(this.base !== undefined ? { ...input, base: this.base } : input));
   }
 }
@@ -428,8 +441,9 @@ export function analyzeJavaScript(
   arquivo: string,
   code: string,
   base?: { linha: number; coluna: number },
+  alcance?: Alcance,
 ): Evidence[] {
-  const rep = new Reporter(arquivo, code, base);
+  const rep = new Reporter(arquivo, code, base, alcance);
 
   const bidi = BIDI.exec(code);
   if (bidi !== null) {
@@ -1031,6 +1045,7 @@ class JsVisitor {
         'ACESSO_SENSIVEL',
         offset,
         `Menciona ${s.rotulo}, um lugar que um script de projeto não tem motivo para ler.`,
+        s.contextual ? { contextual: true } : {},
       );
     }
     for (const chain of findDownloadChains(value)) {
@@ -1049,6 +1064,10 @@ class JsVisitor {
           'SAIDA_REDE',
           offset,
           `Contém o endereço ${url.host}, para onde dados podem ser enviados ou de onde código pode ser baixado.`,
+          // Um endereço escrito no código, sem chamada de rede, é rotina
+          // (site: 'https://meu-site.app' numa configuração). Só pesa se o
+          // mesmo arquivo tiver outro sinal; fetch/https.request continuam fortes.
+          { contextual: true },
         );
       }
     }
@@ -1277,8 +1296,8 @@ const SHELL_RULES: Array<{ regra: string; familia: Family; re: RegExp; explicaca
   },
 ];
 
-export function analyzeShell(arquivo: string, code: string): Evidence[] {
-  const rep = new Reporter(arquivo, code);
+export function analyzeShell(arquivo: string, code: string, alcance?: Alcance): Evidence[] {
+  const rep = new Reporter(arquivo, code, undefined, alcance);
   let offset = 0;
   const lines = code.split('\n');
   for (let i = 0; i < lines.length; i++) {

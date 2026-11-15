@@ -1,3 +1,7 @@
+import { Alcance } from './reach';
+
+export type { Alcance } from './reach';
+
 /**
  * Tipos compartilhados. Este arquivo não importa `vscode` de propósito:
  * analisadores e motor dependem só dele e podem ser testados no Jest puro.
@@ -53,6 +57,8 @@ export interface Evidence {
    * entra na pontuação se o mesmo arquivo tiver evidência de outra família.
    */
   contextual?: boolean;
+  /** Em que momento o código da evidência roda; ausente equivale a peso cheio. */
+  alcance?: Alcance;
 }
 
 export type ArtifactKind =
@@ -78,6 +84,8 @@ export interface CollectedArtifact {
    * cite (ex.: "next dev" carrega next.config.js).
    */
   carregadoPor?: string;
+  /** Para scripts: o momento mais cedo em que algum caminho os executa. */
+  alcance?: Alcance;
 }
 
 export type SkipReason =
@@ -86,7 +94,9 @@ export type SkipReason =
   | 'fora-do-workspace'
   | 'ignorado'
   | 'link-simbolico'
-  | 'erro-leitura';
+  | 'erro-leitura'
+  /** .env, chaves e certificados: nunca são lidos, mesmo se um comando os citar. */
+  | 'arquivo-de-segredos';
 
 export interface SkippedArtifact {
   path: string;
@@ -124,6 +134,8 @@ export interface ScoreBreakdown {
   nivelForcadoPor?: 'triade' | 'fora-da-contencao' | 'evidencia-critica';
   /** Coleta truncada ou prazo esgotado: a pontuação é um piso, não um teto. */
   analiseIncompleta: boolean;
+  /** Famílias que só apareceram em scripts manuais e por isso contaram com peso reduzido. */
+  familiasReduzidas: Family[];
 }
 
 export interface WeightsConfig {
@@ -132,6 +144,8 @@ export interface WeightsConfig {
   limiarAlto: number;
   multiplicadorAcessoRede: number;
   multiplicadorTriade: number;
+  /** Fator (0 a 1) aplicado a sinais que só aparecem em scripts manuais. */
+  fatorManual: number;
 }
 
 export type ExperimentMode = 'experimental' | 'controle';

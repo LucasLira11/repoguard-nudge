@@ -51,6 +51,7 @@ export const DEFAULT_WEIGHTS: WeightsConfig = {
   limiarAlto: 100,
   multiplicadorAcessoRede: 1.5,
   multiplicadorTriade: 2.0,
+  fatorManual: 0.5,
 };
 
 export const FAMILY_LABELS: Record<Family, string> = {
@@ -90,7 +91,7 @@ export function parseWeights(raw: unknown): WeightsConfig {
     }
     pesos[family] = value;
   }
-  const fields: Array<[keyof Omit<WeightsConfig, 'pesos'>, number]> = [
+  const fields: Array<[keyof Omit<WeightsConfig, 'pesos' | 'fatorManual'>, number]> = [
     ['limiarAlerta', 0],
     ['limiarAlto', 0],
     ['multiplicadorAcessoRede', 1],
@@ -103,6 +104,13 @@ export function parseWeights(raw: unknown): WeightsConfig {
       throw new Error(`valor inválido para ${field} (mínimo ${min})`);
     }
     config[field] = value;
+  }
+  // Opcional, para arquivos de pesos anteriores a ele continuarem válidos.
+  if (obj.fatorManual !== undefined) {
+    if (!finiteNumber(obj.fatorManual, 0) || obj.fatorManual > 1) {
+      throw new Error('valor inválido para fatorManual (entre 0 e 1)');
+    }
+    config.fatorManual = obj.fatorManual;
   }
   if (config.limiarAlto < config.limiarAlerta) {
     throw new Error('limiarAlto não pode ser menor que limiarAlerta');
@@ -187,13 +195,25 @@ export function scoreEvidence(
   weights: WeightsConfig = DEFAULT_WEIGHTS,
   options: ScoreOptions = {},
 ): AnalysisResult {
+  // Sinais em scripts que só rodam se a pessoa pedir (alcance "manual")
+  // contam com peso reduzido e não entram na correlação: o ataque estudado
+  // acontece na preparação do ambiente e no uso normal do desafio, e scripts
+  // manuais que leem um token e falam com a rede (seed, deploy, publicação)
+  // são rotina em projetos legítimos.
   const byFile = new Map<string, Set<Family>>();
   const present = new Set<Family>();
+  const factorByFamily = new Map<Family, number>();
+  // Evidências contextuais sozinhas no arquivo já saem em scoredEvidence.
   for (const e of scoredEvidence(evidencias)) {
     present.add(e.familia);
-    const set = byFile.get(e.arquivo) ?? new Set<Family>();
-    set.add(e.familia);
-    byFile.set(e.arquivo, set);
+    const manual = e.alcance === 'manual';
+    const factor = manual ? weights.fatorManual : 1;
+    factorByFamily.set(e.familia, Math.max(factorByFamily.get(e.familia) ?? 0, factor));
+    if (!manual) {
+      const set = byFile.get(e.arquivo) ?? new Set<Family>();
+      set.add(e.familia);
+      byFile.set(e.arquivo, set);
+    }
   }
 
   // A correlação mais forte entre todos os arquivos define o multiplicador.
@@ -208,7 +228,9 @@ export function scoreEvidence(
   }
 
   const familias = FAMILIES.filter((f) => present.has(f));
-  const somaBase = familias.reduce((acc, f) => acc + weights.pesos[f], 0);
+  const familiasReduzidas = familias.filter((f) => (factorByFamily.get(f) ?? 1) < 1);
+  const somaBase =
+    Math.round(familias.reduce((acc, f) => acc + weights.pesos[f] * (factorByFamily.get(f) ?? 1), 0) * 10) / 10;
   const pontuacao = Math.round(somaBase * best.multiplicador * 10) / 10;
 
   let nivel: RiskLevel =
@@ -234,6 +256,7 @@ export function scoreEvidence(
     somaBase,
     multiplicador: best.multiplicador,
     analiseIncompleta: options.analiseIncompleta === true,
+    familiasReduzidas,
   };
   if (best.multiplicador > 1) {
     detalhamento.arquivoCorrelacao = best.arquivo;
@@ -310,6 +333,12 @@ function buildJustification(
   if (d.nivelForcadoPor === 'evidencia-critica') {
     const e = criticas[0];
     parts.push(`O alerta aparece mesmo com pontuação baixa por um sinal grave em ${e.arquivo}: ${e.explicacao}`);
+  }
+  if (d.familiasReduzidas.length > 0) {
+    const reduzidas = d.familiasReduzidas.map((f) => FAMILY_LABELS[f]).join(', ');
+    parts.push(
+      `Os sinais de ${reduzidas} aparecem só em scripts que rodam quando você pede (como seed, publicação ou deploy), por isso contam menos.`,
+    );
   }
 
   const multiplicador = d.multiplicador > 1 ? ` × ${d.multiplicador}` : '';

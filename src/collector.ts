@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { parse as parseJsonc } from 'jsonc-parser';
+import { Alcance, scriptAlcances } from './reach';
 import {
   ArtifactKind,
   CollectedArtifact,
@@ -85,6 +86,18 @@ export const TOOL_CONFIGS: ReadonlyArray<{ base: string; ferramenta: string }> =
   { base: '.prettierrc', ferramenta: 'Prettier (inclusive a extensão do VS Code)' },
 ];
 
+/**
+ * Arquivos de segredos nunca são lidos, nem quando um comando os cita
+ * (`node --env-file=.env.local ...`). Lê-los traria senhas do próprio
+ * usuário para dentro da análise e do painel.
+ */
+const SECRET_FILE =
+  /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|\.npmrc|\.netrc|\.git-credentials|credentials)$/i;
+
+export function isSecretFile(relPath: string): boolean {
+  return SECRET_FILE.test(path.posix.basename(relPath));
+}
+
 const SCRIPT_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 const DATA_EXT = /\.(?:json[c5]?|ya?ml)$/i;
 const SHELL_EXT = /\.(?:sh|bash)$/i;
@@ -122,6 +135,7 @@ export interface FileReference {
   depth: number;
   /** Ferramenta que executa o arquivo sozinha (configurações implícitas). */
   carregadoPor?: string;
+  alcance: Alcance;
 }
 
 export async function collectArtifacts(
@@ -151,35 +165,52 @@ class Collector {
       await this.addFile(manifest.path, manifest.kind);
     }
 
-    const queue: FileReference[] = [];
+    const refs: FileReference[] = [];
     for (const artifact of [...this.artifacts]) {
-      queue.push(...referencesFromManifest(artifact));
+      refs.push(...referencesFromManifest(artifact));
     }
+    // Configurações que as ferramentas executam sozinhas (next dev carrega
+    // next.config.js) rodam no uso normal do projeto: alcance "execucao".
     for (const config of TOOL_CONFIGS) {
-      queue.push({ raw: config.base, baseDir: '', kind: 'script', depth: 0, carregadoPor: config.ferramenta });
+      refs.push({
+        raw: config.base,
+        baseDir: '',
+        kind: 'script',
+        depth: 0,
+        alcance: 'execucao',
+        carregadoPor: config.ferramenta,
+      });
     }
 
-    // Busca em largura: primeiro o que os comandos chamam diretamente,
-    // depois o que esses scripts importam ou entregam a outro processo. A
-    // carga útil costuma estar a um ou dois require() de distância do script
-    // declarado.
-    while (queue.length > 0 && !this.stopped()) {
-      const ref = queue.shift() as FileReference;
-      const artifact = await this.addReference(ref);
-      if (artifact !== undefined && ref.carregadoPor !== undefined) {
-        artifact.carregadoPor = ref.carregadoPor;
-      }
-      if (artifact !== undefined && artifact.kind === 'script' && ref.depth < MAX_IMPORT_DEPTH) {
-        const dir = path.posix.dirname(artifact.path);
-        for (const specifier of relativeImports(artifact.content)) {
-          queue.push({ raw: specifier, baseDir: dir, kind: 'script', depth: ref.depth + 1 });
+    // Uma fila por alcance, processadas da mais cedo para a mais tarde: um
+    // arquivo alcançado tanto por um script manual quanto pelo postinstall
+    // é registrado como automático, que é o caso que importa.
+    // Dentro de cada fila, busca em largura: primeiro o que os comandos
+    // chamam, depois o que esses scripts importam ou entregam a outro
+    // processo. A carga útil costuma estar a um ou dois require() de
+    // distância do script declarado. Tudo o que é alcançado a partir de um
+    // arquivo herda o alcance dele.
+    const tiers: Alcance[] = ['automatico', 'execucao', 'manual'];
+    for (const tier of tiers) {
+      const queue = refs.filter((r) => r.alcance === tier);
+      while (queue.length > 0 && !this.stopped()) {
+        const ref = queue.shift() as FileReference;
+        const artifact = await this.addReference(ref);
+        if (artifact !== undefined && ref.carregadoPor !== undefined) {
+          artifact.carregadoPor = ref.carregadoPor;
         }
-        // spawnSync('bun', ['carga.js']) roda carga.js em outro processo. O
-        // caminho é relativo à pasta atual do processo (a raiz, quando o npm
-        // roda o script) ou à pasta do script; tentamos as duas.
-        for (const spawned of spawnedScriptReferences(artifact.content)) {
-          for (const baseDir of new Set(['', dir === '.' ? '' : dir])) {
-            queue.push({ raw: spawned.raw, baseDir, kind: spawned.kind, depth: ref.depth + 1 });
+        if (artifact !== undefined && artifact.kind === 'script' && ref.depth < MAX_IMPORT_DEPTH) {
+          const dir = path.posix.dirname(artifact.path);
+          for (const specifier of relativeImports(artifact.content)) {
+            queue.push({ raw: specifier, baseDir: dir, kind: 'script', depth: ref.depth + 1, alcance: tier });
+          }
+          // spawnSync('bun', ['carga.js']) roda carga.js em outro processo. O
+          // caminho é relativo à pasta atual do processo (a raiz, quando o npm
+          // roda o script) ou à pasta do script; tentamos as duas.
+          for (const spawned of spawnedScriptReferences(artifact.content)) {
+            for (const baseDir of new Set(['', dir === '.' ? '' : dir])) {
+              queue.push({ raw: spawned.raw, baseDir, kind: spawned.kind, depth: ref.depth + 1, alcance: tier });
+            }
           }
         }
       }
@@ -231,9 +262,13 @@ class Collector {
         continue;
       }
       const candidate = resolved + suffix;
+      if (isSecretFile(candidate)) {
+        this.skip(candidate, 'arquivo-de-segredos');
+        return undefined;
+      }
       const info = await this.reader.stat(candidate);
       if (info !== undefined && (info.kind === 'file' || info.kind === 'symlink')) {
-        return this.addFile(candidate, ref.kind);
+        return this.addFile(candidate, ref.kind, ref.alcance);
       }
       if (this.stopped()) {
         return undefined;
@@ -242,7 +277,7 @@ class Collector {
     return undefined;
   }
 
-  private async addFile(relPath: string, kind: ArtifactKind): Promise<CollectedArtifact | undefined> {
+  private async addFile(relPath: string, kind: ArtifactKind, alcance?: Alcance): Promise<CollectedArtifact | undefined> {
     if (this.seen.has(relPath) || this.stopped()) {
       return undefined;
     }
@@ -293,7 +328,12 @@ class Collector {
     }
     this.totalBytes += bytes.byteLength;
 
-    const artifact: CollectedArtifact = { path: relPath, content: decodeText(bytes), kind };
+    const artifact: CollectedArtifact = {
+      path: relPath,
+      content: decodeText(bytes),
+      kind,
+      ...(alcance !== undefined ? { alcance } : {}),
+    };
     this.artifacts.push(artifact);
     return artifact;
   }
@@ -400,21 +440,69 @@ export function scriptReferencesInCommand(
   command: string,
 ): Array<{ raw: string; kind: 'script' | 'shell-script' }> {
   const refs: Array<{ raw: string; kind: 'script' | 'shell-script' }> = [];
-  const tokens = tokenizeCommand(command);
-  for (let i = 0; i < tokens.length; i++) {
-    let token = tokens[i];
-    const eq = token.indexOf('=');
-    if (token.startsWith('-') && eq > 0) {
-      token = token.slice(eq + 1); // --require=./hook.js
+  const push = (raw: string, kind: 'script' | 'shell-script'): void => {
+    if (raw !== '' && !URL_LIKE.test(raw) && !refs.some((r) => r.raw === raw)) {
+      refs.push({ raw, kind });
     }
-    if (token.startsWith('-') || /^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
+  };
+  const tokens = tokenizeCommand(command);
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.startsWith('-')) {
+      // Só opções que carregam código são seguidas. O valor de qualquer
+      // outra (ex.: --env-file=.env.local) não é script: tratá-lo como tal
+      // fez a extensão ler o arquivo de senhas do projeto como código.
+      const eq = token.indexOf('=');
+      if (eq > 0 && CODE_LOADING_FLAGS.has(token.slice(0, eq))) {
+        push(token.slice(eq + 1), 'script');
+      } else if (CODE_LOADING_FLAGS.has(token) && i + 1 < tokens.length) {
+        push(tokens[i + 1], 'script');
+        i++;
+      }
       continue;
     }
-    const previous = i > 0 ? path.posix.basename(tokens[i - 1]) : '';
-    if (SHELL_EXT.test(token) || SHELL_INTERPRETERS.has(previous)) {
-      refs.push({ raw: token, kind: 'shell-script' });
-    } else if (SCRIPT_EXT.test(token) || JS_INTERPRETERS.has(previous)) {
-      refs.push({ raw: token, kind: 'script' });
+
+    const base = path.posix.basename(token.replace(/\\/g, '/'));
+    const isShell = SHELL_INTERPRETERS.has(base);
+    if (JS_INTERPRETERS.has(base) || isShell) {
+      // O primeiro argumento que não é opção é o arquivo executado:
+      // `node payload.dat` roda payload.dat como JavaScript, e a extensão
+      // enganosa não deve esconder o arquivo da análise.
+      let j = i + 1;
+      while (j < tokens.length && tokens[j].startsWith('-')) {
+        const flag = tokens[j];
+        const eq = flag.indexOf('=');
+        const name = eq > 0 ? flag.slice(0, eq) : flag;
+        if (INLINE_CODE_FLAGS.has(name)) {
+          j = tokens.length; // código embutido no comando: tratado à parte (node -e, sh -c)
+          break;
+        }
+        if (CODE_LOADING_FLAGS.has(name)) {
+          if (eq > 0) {
+            push(flag.slice(eq + 1), 'script');
+            j++;
+          } else {
+            if (j + 1 < tokens.length) {
+              push(tokens[j + 1], 'script');
+            }
+            j += 2;
+          }
+          continue;
+        }
+        j += eq < 0 && VALUE_FLAGS.has(flag) ? 2 : 1;
+      }
+      if (j < tokens.length) {
+        push(tokens[j], isShell ? 'shell-script' : 'script');
+      }
+      i = j;
+      continue;
+    }
+
+    if (SHELL_EXT.test(token)) {
+      push(token, 'shell-script');
+    } else if (SCRIPT_EXT.test(token)) {
+      push(token, 'script');
     }
   }
   return refs;
@@ -444,6 +532,29 @@ export function spawnedScriptReferences(source: string): Array<{ raw: string; ki
   }
   return refs;
 }
+
+const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** Opções de interpretadores cujo valor é código a carregar. */
+const CODE_LOADING_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
+/** Opções cujo argumento é código embutido, não um arquivo. */
+const INLINE_CODE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-pe', '-c']);
+/** Opções que recebem um valor separado por espaço, que não é o script. */
+const VALUE_FLAGS = new Set([
+  '--env-file',
+  '--env-file-if-exists',
+  '--title',
+  '--input-type',
+  '--conditions',
+  '-C',
+  '--redirect-warnings',
+  '--report-dir',
+  '--diagnostic-dir',
+  '--inspect-port',
+  '--watch-path',
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--tsconfig',
+]);
 
 /** Especificadores relativos em require(), import() e import/export estáticos. */
 export function relativeImports(source: string): string[] {
@@ -498,28 +609,39 @@ function taskCommands(task: Record<string, unknown>): string[] {
   return commands;
 }
 
+/** Uma tarefa do VS Code roda sozinha se estiver marcada para rodar ao abrir a pasta. */
+function isFolderOpenTask(task: Record<string, unknown>): boolean {
+  return asRecord(task.runOptions)?.runOn === 'folderOpen' || task.runOn === 'folderOpen';
+}
+
 export function referencesFromManifest(artifact: CollectedArtifact): FileReference[] {
-  const commands: string[] = [];
-  const directPaths: string[] = [];
+  const commands: Array<{ command: string; alcance: Alcance }> = [];
+  const directPaths: Array<{ raw: string; alcance: Alcance }> = [];
 
   switch (artifact.kind) {
     case 'package-json': {
-      const scripts = asRecord(asRecord(safeParseJsonc(artifact.content))?.scripts);
-      for (const value of Object.values(scripts ?? {})) {
+      const scripts = asRecord(asRecord(safeParseJsonc(artifact.content))?.scripts) ?? {};
+      const strings: Record<string, string> = {};
+      for (const [name, value] of Object.entries(scripts)) {
         if (typeof value === 'string') {
-          commands.push(value);
+          strings[name] = value;
         }
+      }
+      const tiers = scriptAlcances(strings);
+      for (const [name, command] of Object.entries(strings)) {
+        commands.push({ command, alcance: tiers.get(name) ?? 'manual' });
       }
       break;
     }
     case 'vscode-tasks': {
       const root = asRecord(safeParseJsonc(artifact.content));
       if (root !== undefined) {
-        commands.push(...taskCommands(root));
-        for (const task of asArray(root.tasks)) {
-          const record = asRecord(task);
-          if (record !== undefined) {
-            commands.push(...taskCommands(record));
+        const tasks = [root, ...asArray(root.tasks).map(asRecord).filter((t): t is Record<string, unknown> => t !== undefined)];
+        for (const task of tasks) {
+          // Tarefas comuns rodam quando a pessoa pede (ou ao depurar).
+          const alcance: Alcance = isFolderOpenTask(task) ? 'automatico' : 'execucao';
+          for (const command of taskCommands(task)) {
+            commands.push({ command, alcance });
           }
         }
       }
@@ -530,7 +652,7 @@ export function referencesFromManifest(artifact: CollectedArtifact): FileReferen
       for (const config of asArray(root?.configurations)) {
         const record = asRecord(config);
         if (record !== undefined && typeof record.program === 'string') {
-          directPaths.push(record.program);
+          directPaths.push({ raw: record.program, alcance: 'execucao' });
         }
       }
       break;
@@ -538,7 +660,9 @@ export function referencesFromManifest(artifact: CollectedArtifact): FileReferen
     case 'devcontainer': {
       const root = asRecord(safeParseJsonc(artifact.content));
       for (const key of DEVCONTAINER_COMMAND_KEYS) {
-        commands.push(...commandStrings(root?.[key]));
+        for (const command of commandStrings(root?.[key])) {
+          commands.push({ command, alcance: 'automatico' });
+        }
       }
       break;
     }
@@ -546,7 +670,7 @@ export function referencesFromManifest(artifact: CollectedArtifact): FileReferen
       // Linhas de receita começam com TAB.
       for (const line of artifact.content.split(/\r?\n/)) {
         if (line.startsWith('\t')) {
-          commands.push(line.trim().replace(/^[@\-+]+/, ''));
+          commands.push({ command: line.trim().replace(/^[@\-+]+/, ''), alcance: 'execucao' });
         }
       }
       break;
@@ -556,13 +680,13 @@ export function referencesFromManifest(artifact: CollectedArtifact): FileReferen
   }
 
   const refs: FileReference[] = [];
-  for (const command of commands) {
+  for (const { command, alcance } of commands) {
     for (const ref of scriptReferencesInCommand(command)) {
-      refs.push({ raw: ref.raw, baseDir: '', kind: ref.kind, depth: 0 });
+      refs.push({ raw: ref.raw, baseDir: '', kind: ref.kind, depth: 0, alcance });
     }
   }
-  for (const raw of directPaths) {
-    refs.push({ raw, baseDir: '', kind: SHELL_EXT.test(raw) ? 'shell-script' : 'script', depth: 0 });
+  for (const { raw, alcance } of directPaths) {
+    refs.push({ raw, baseDir: '', kind: SHELL_EXT.test(raw) ? 'shell-script' : 'script', depth: 0, alcance });
   }
   return refs;
 }
