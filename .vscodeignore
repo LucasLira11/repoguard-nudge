@@ -11,3 +11,5 @@ scripts/**
 
 media/**
 !media/icone-256.png
+web/**
+docs/contexto-do-projeto.md

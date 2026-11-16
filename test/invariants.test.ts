@@ -14,7 +14,10 @@ function listFiles(dir: string, pattern: RegExp): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      return entry.name === 'node_modules' || entry.name === 'out' ? [] : listFiles(full, pattern);
+      // `web/` é o site do projeto (Next.js), não código da extensão: o build dele
+      // gera arquivos minificados com caracteres que este teste não deve vigiar.
+      const fora = entry.name === 'node_modules' || entry.name === 'out' || full === path.join(ROOT, 'web');
+      return fora ? [] : listFiles(full, pattern);
     }
     return pattern.test(entry.name) ? [full] : [];
   });

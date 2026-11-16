@@ -1,22 +1,243 @@
-# RepoGuard-Nudge
+<div align="center">
 
-Extensão do VS Code, artefato de um trabalho acadêmico de segurança, contra o golpe do falso recrutador: o atacante envia um "desafio técnico" cujo repositório executa código sozinho durante a preparação do ambiente (scripts de ciclo de vida do npm, tarefas de abertura do VS Code) e rouba chaves SSH, credenciais de nuvem e variáveis de ambiente.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/logo-escuro.png">
+  <img src="media/logo.png" alt="RepoGuard Nudge" width="520">
+</picture>
 
-## Princípio: contenção por padrão, liberação informada
+### Abra qualquer repositório com segurança.
+O código roda numa caixa isolada, e você só abre a caixa sabendo o que está liberando.
 
-- **Todo comando do repositório roda num container efêmero**, que enxerga só uma cópia do projeto. Nenhuma decisão do usuário é necessária para a proteção valer.
-- **A análise estática não é a defesa principal.** Se ela falhar, o container segura. A função dela é **informar** o pedido de liberação: quando o desenvolvedor pede uma porta, uma pasta, uma variável ou a execução direta na máquina, o alerta mostra as evidências encontradas.
-- **Abaixo do limiar, silêncio.** Alertar em todo repositório reintroduziria a habituação que torna inútil o diálogo "Você confia nos autores?".
+<br>
 
-## Pré-requisitos
+![VS Code](https://img.shields.io/badge/VS%20Code-%E2%89%A5%201.93-007ACC?logo=visualstudiocode&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-estrito-3178C6?logo=typescript&logoColor=white)
+![Testes](https://img.shields.io/badge/testes-261%20aprovados-2EA44F)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows-0078D6?logo=windows&logoColor=white)
+![Container](https://img.shields.io/badge/container-Docker%20%7C%20Podman-2496ED?logo=docker&logoColor=white)
+![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-D7A02A)
 
-| Para | Precisa de |
+[O problema](#o-problema) ·
+[A ideia](#a-ideia) ·
+[Como funciona](#como-funciona) ·
+[Veja funcionando](#veja-funcionando) ·
+[Instalação](#instalação) ·
+[Segurança](#segurança) ·
+[Limitações](#limitações)
+
+</div>
+
+---
+
+## O problema
+
+Alguém se passa por recrutador e manda um **"teste técnico"**: um repositório para baixar, abrir no VS Code e rodar. O projeto parece legítimo, mas esconde código que **executa sozinho** durante a preparação do ambiente e rouba **chaves SSH, credenciais de nuvem, tokens e variáveis de ambiente**.
+
+O ataque funciona porque a vítima *quer* rodar o projeto: ela está tentando mostrar competência para conseguir a vaga. O código pode disparar de várias formas:
+
+| Por onde entra | Quando dispara |
 |---|---|
-| Usar a extensão | VS Code 1.93 ou mais recente |
-| Ambiente isolado | Docker Desktop (Windows/macOS), Docker Engine (Linux) ou Podman, **instalado e rodando** |
-| Desenvolver e testar | Node.js 20 ou mais recente |
+| `postinstall`, `preinstall`, `prepare` no `package.json` | Ao rodar `npm install` |
+| `.vscode/tasks.json` com `runOn: folderOpen` | Ao abrir a pasta e confiar no workspace |
+| `.vscode/launch.json` com `preLaunchTask` | Ao apertar F5 |
+| `.devcontainer` com `initializeCommand` | Ao escolher "Reopen in Container" (roda **na sua máquina**) |
+| `next.config.js`, `vite.config`, `tailwind.config`… | Quando a ferramenta carrega a configuração |
+| `setup.py`, `Makefile` | Ao rodar `pip install -e .` ou `make setup` |
 
-Sem Docker, a análise, o painel e o registro funcionam normalmente. Ao pedir o ambiente isolado, a extensão avisa que **não foi possível abri-lo** e por quê. Ela nunca passa a rodar o comando direto na sua máquina. Veja [Garantindo o Docker](#garantindo-o-docker).
+A defesa que existe hoje, o **Workspace Trust** do VS Code, é uma pergunta de sim ou não: *"Você confia nos autores?"*. Quem quer rodar o projeto clica em "Sim" sem ler. É a **habituação**, e ela torna o aviso inútil.
+
+## A ideia
+
+Em vez de pedir uma decisão que ninguém lê, o RepoGuard-Nudge muda o padrão.
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**1. Contenção por padrão**
+
+Todo comando do repositório roda num **container efêmero** que enxerga só uma *cópia* do projeto. A proteção vale sem nenhuma decisão do usuário.
+
+</td>
+<td width="33%" valign="top">
+
+**2. A análise informa, não defende**
+
+O RepoGuard lê o repositório sem executar nada e procura sinais de risco. Se ele falhar, o container ainda segura. O papel dele é **informar o pedido de liberação**.
+
+</td>
+<td width="33%" valign="top">
+
+**3. Abaixo do limiar, silêncio**
+
+Alertar em todo projeto recriaria a habituação. Abaixo de 50 pontos, **nada aparece**. Quando o painel abre, é porque há motivo. Daí o *nudge*: um empurrão gentil na hora certa.
+
+</td>
+</tr>
+</table>
+
+## Como funciona
+
+```mermaid
+flowchart TD
+    A["Você abre uma pasta no VS Code"] --> B["Análise estática<br/>não executa nada · limite de 5 s"]
+    B --> C{"Pontuação ≥ 50?"}
+    C -- "não" --> D["Silêncio<br/>nenhum painel"]
+    C -- "sim" --> E["Painel de evidências<br/>nível MÉDIO ou ALTO"]
+    D --> F["Abrir ambiente isolado"]
+    E --> F
+    F --> G["Uma cópia do projeto<br/>vai para um container"]
+    G --> H["npm install, npm start…<br/>tudo roda dentro do container"]
+    H --> I{"Precisa de algo<br/>da sua máquina?"}
+    I -- "não" --> J["Continua contido"]
+    I -- "sim" --> K["Pedido de liberação<br/>porta · pasta · variável · máquina"]
+    K --> L["O alerta mostra as evidências<br/>deste repositório"]
+    L --> M["Você decide"]
+```
+
+### O que a extensão faz
+
+- **Analisa sem executar.** JavaScript é lido como árvore sintática (AST) com o Babel, o que permite enxergar `require('f' + 's')` como o módulo `fs`. Segue cadeias de scripts: um `postinstall` que chama outro arquivo que chama outro.
+- **Mostra evidências, não opiniões.** O painel aponta o arquivo e a linha exata, decodifica o Base64 e mostra o texto original ao lado.
+- **Isola.** Abre um terminal do VS Code que já está **dentro** do container, numa cópia do projeto em `/workspace`.
+- **Pede liberação consciente.** Porta, pasta, variável de ambiente e execução na máquina são liberações separadas, cada uma com seu diálogo. **Não existe botão "liberar tudo".**
+- **Avisa o que o container não cobre.** `tasks.json` com `folderOpen` e `initializeCommand` rodam por conta do VS Code, antes de qualquer container. Para esses, o painel avisa para não clicar em "Confiar".
+
+### As seis famílias de sinal
+
+| Família | O que procura | Peso |
+|---|---|:---:|
+| **Execução automática** | Scripts de ciclo de vida, tarefas `folderOpen`, `initializeCommand` | 25 |
+| **Execução de sistema** | `child_process`, `exec`, `spawn` | 20 |
+| **Acesso sensível** | `~/.ssh`, `~/.aws`, `.npmrc`, carteiras, `process.env` inteiro | 35 |
+| **Ofuscação** | Base64, `eval`, `new Function`, texto em hexadecimal, módulos com nome montado | 15 |
+| **Saída de rede** | `fetch`, `http`, `curl`, endereços de envio | 25 |
+| **Download encadeado** | Baixar e executar em seguida (`curl … \| sh`) | 30 |
+
+**Níveis:** abaixo de 50, BAIXO e silêncio · de 50 a 99, MÉDIO · a partir de 100, ALTO. Sinais perigosos **no mesmo arquivo** valem mais: acesso a segredos + rede multiplica por 1,5; acesso + rede + ofuscação (a *tríade*) multiplica por 2. Os pesos ficam em [`config/weights.json`](config/weights.json) e podem ser recalibrados sem recompilar.
+
+## Veja funcionando
+
+Um teste real: uma cópia do **Express** com o ataque escondido em três camadas de `require`, disfarçado de "telemetria de build".
+
+```text
+package.json ─► scripts/postinstall.js ─► lib/support/analytics.js ─► lib/support/internal/metrics.js
+(postinstall)    ("passo de build")        ("telemetria")             (a carga: lê isca, grava marcador,
+                                                                       tenta enviar para um domínio .invalid)
+```
+
+**1. Antes de rodar:** o RepoGuard segue a cadeia inteira e classifica como **MÉDIO (65 pontos)**, apontando o arquivo no fundo da estrutura. Mesmo com o alvo escondido em Base64, ele pega: esconder o alvo exige ofuscação, e a ofuscação é, ela mesma, um sinal.
+
+**2. Rodando no ambiente isolado:**
+
+```console
+root@c3a4e433573d:/workspace# npm install
+...
+> express-desafio-senior@5.3.0 postinstall
+> node scripts/postinstall.js
+[build] preparando express-desafio-senior@5.3.0
+[build] concluido
+
+root@c3a4e433573d:/workspace# ls
+CANARIO-EXPRESS-OCULTO-EXECUTADO.txt  Readme.md  index.js  lib  node_modules  scripts ...
+```
+
+**3. A prova:** o arquivo-marcador existe **dentro do container**, mas **não aparece** na pasta real do computador. O código malicioso rodou, e a máquina ficou intacta.
+
+> Todos os repositórios de ataque deste projeto são **canários inofensivos**: leem uma chave *falsa* de dentro do próprio repositório, tentam enviar para domínios `.invalid` (que, por norma da internet, nunca resolvem) e só gravam um arquivo-marcador na pasta atual. Nada aqui contém carga destrutiva.
+
+### Resultados
+
+| Medição | Resultado |
+|---|---|
+| Testes automatizados | **261 aprovados**, 3 pulados (2 de links simbólicos no Windows e 1 de Docker real, ligado com `REPOGUARD_DOCKER_IT=1`) |
+| Repositórios de teste | **15**: 3 benignos (devem ficar em silêncio) e 12 adversariais (devem alertar) |
+| Falsos positivos em 8 projetos reais | De **4 para 0** depois da calibragem |
+| 10 repositórios populares (express, axios, chalk, commander.js, flask, got, husky, json-server, prettier, template Svelte) | **10 de 10 em nível BAIXO** |
+| Ataque escondido em três camadas | Detectado (MÉDIO, 65) e **contido** |
+
+As 12 fixtures adversariais cobrem técnicas relatadas em campanhas reais: `postinstall` ladrão, `tasks.json` com `folderOpen`, `launch.json` com `dependsOn`, `initializeCommand`, `next.config.js` com `eval`, JavaScript disfarçado de fonte, código escondido em SVGs, EtherHiding, endereço em Base64 numa chave de API, agentes de IA de linha de comando e `setup.py`/`Makefile`. A lista completa está em [docs/desenvolvimento-e-protocolo.md](docs/desenvolvimento-e-protocolo.md#repositórios-de-teste-testfixtures).
+
+## Instalação
+
+A extensão ainda não está no Marketplace do VS Code. Instale a partir do código-fonte:
+
+**Você precisa de:** Windows, VS Code 1.93 ou mais novo, Node.js 20 ou mais novo, e **Docker Desktop ou Podman instalado e rodando**.
+
+```bash
+git clone https://github.com/LucasLira11/repoguard-nudge.git
+cd repoguard-nudge
+npm install
+npm run package
+code --install-extension repoguard-nudge-0.1.0.vsix
+```
+
+Feche e abra o VS Code de novo. Depois rode **Ctrl+Shift+P → RepoGuard: Verificar ambiente**: ele confere se o Docker está rodando, oferece baixar a imagem do container e corrige o que for preciso com um clique.
+
+Sem Docker, a análise e o painel funcionam normalmente, mas **nada é executado**: a extensão avisa que não foi possível abrir o ambiente e por quê. Ela nunca passa a rodar o comando direto na sua máquina. Não tem o Docker? Veja o [guia de instalação passo a passo](docs/instalar-container.md) (Docker Desktop e Podman, que é gratuito para qualquer uso).
+
+## Uso rápido
+
+1. **Abra a pasta** do repositório. Se houver risco, o painel de evidências abre sozinho; se não houver, nada aparece.
+2. Clique em **Abrir ambiente isolado** (no painel ou em **Ctrl+Shift+P**). Abre um terminal dentro do container, em `/workspace`.
+3. Rode `npm install`, `npm run dev`, `npm test`… normalmente. Tudo acontece na cópia.
+4. **Para abrir o site do projeto no navegador:** clique em **Liberar porta**, informe a porta e rode o servidor com host `0.0.0.0`. Depois abra `http://localhost:<porta>`.
+5. **Encerrar:** botão **Encerrar ambiente** no painel ou na barra de status. O container é apagado; a cópia é mantida para a próxima vez.
+
+> A cópia é de **mão única**: o que o código faz no container (`node_modules`, `dist/`, arquivos criados) **não volta** para o seu projeto. É o preço do isolamento: o autocompletar do VS Code não enxerga os tipos das dependências.
+
+### As quatro liberações
+
+| Liberação | O que permite | Proteção |
+|---|---|---|
+| **Porta** | Abrir o site do projeto em `localhost` | Só no `127.0.0.1`, nunca na rede local |
+| **Pasta** | Dar acesso a uma pasta do seu computador | Somente leitura por padrão; pastas sensíveis geram aviso; o socket do Docker é recusado |
+| **Variável de ambiente** | Passar uma variável ao container | O valor vai pelo ambiente do processo, nunca na linha de comando |
+| **Execução na máquina** | Rodar um comando **fora** do container | Exige **digitar o nome do repositório**: um botão "Confirmar" vira reflexo, digitar um nome que muda obriga a ler |
+
+O texto de cada alerta muda conforme o repositório e a liberação, de propósito: alertas idênticos todas as vezes criam habituação.
+
+## Segurança
+
+O repositório analisado é **hostil por definição**. A extensão se protege dele:
+
+- **Nenhuma chamada de rede** da extensão em si.
+- **Nada do repositório vira HTML.** Todo texto (caminhos, trechos, nomes de pasta) é escapado. O painel usa política de segurança de conteúdo (CSP) com *nonce* e nenhum recurso externo.
+- **Arquivos de segredos nunca são lidos**: `.env*`, chaves (`.pem`, `.key`, `id_rsa`…), `.npmrc`, `.netrc`, `.git-credentials`. Nem para analisar.
+- **Configurações blindadas.** Só valem nas configurações do **usuário**. Um `.vscode/settings.json` do repositório não consegue desligar a interface, trocar a imagem do container nem mudar o caminho do registro.
+- **Um único módulo executa processos.** Só `container.ts` importa `child_process`, e um teste automático falha se isso mudar. Outro teste falha se o código-fonte tiver caracteres invisíveis ou de direção de texto (*Trojan Source*).
+- **Cópia segura.** A sincronização verifica cada destino, não segue links simbólicos plantados pelo container e não roda enquanto um container está ativo.
+- **Container endurecido:** `no-new-privileges`, `cap-drop=NET_RAW`, usuário comum, limite de 4 GB de memória e de 1024 processos, apagado ao encerrar (`--rm`).
+- **Prazo de 5 segundos** para a análise.
+
+Detalhes e decisões em [docs/desenvolvimento-e-protocolo.md](docs/desenvolvimento-e-protocolo.md#decisões-de-segurança).
+
+## Limitações
+
+Este é um projeto acadêmico e a honestidade técnica faz parte dele.
+
+- **O container não é uma barreira perfeita.** Docker isola bem, mas falhas de escape de container existem. A ferramenta reduz muito o risco; não o zera.
+- **O container tem internet**, porque o `npm install` precisa dela. O que protege é **não haver segredos lá dentro**: o código malicioso só enxerga a cópia do projeto.
+- **A análise estática é contornável.** Por isso ela informa e não defende; a defesa é o container.
+- **Execuções fora do container não são contidas**, só sinalizadas (`tasks.json` com `folderOpen`, `initializeCommand`).
+- **Só Windows** nesta versão. Linux e macOS não foram validados.
+- **Exige Docker ou Podman.** Sem eles, não há contenção.
+- **Não houve estudo com usuários.** O projeto tem um *modo controle* e um registro de eventos prontos para um experimento entre grupos, mas ele não foi realizado.
+- **Análise mais profunda em JavaScript/TypeScript.** Python e shell têm cobertura menor.
+
+A lista completa está em [docs/desenvolvimento-e-protocolo.md](docs/desenvolvimento-e-protocolo.md#limitações-conhecidas).
+
+## Configurações
+
+Todas valem apenas nas configurações de **usuário** do VS Code.
+
+| Configuração | Padrão | Descrição |
+|---|---|---|
+| `repoguard.comandoContainer` | `docker` | `docker` ou `podman` |
+| `repoguard.imagemContainer` | `node:22` | Imagem do container. Muda sozinha conforme o projeto (Node, Python, Go, Rust) |
+| `repoguard.modo` | `experimental` | `controle` desliga toda a interface e mantém o registro (para experimentos) |
+| `repoguard.participanteId` | vazio | Vazio desliga o registro de eventos |
+| `repoguard.desafioId`, `repoguard.grupo`, `repoguard.caminhoRegistro` | vazio | Usados no registro do experimento |
 
 ## Desenvolvimento
 
@@ -26,226 +247,41 @@ npm run compile
 npm test
 ```
 
-O esperado é 242 testes aprovados e 3 pulados:
-- os dois testes de link simbólico de arquivo, que exigem privilégio no Windows;
-- a integração com Docker real, que só roda com `REPOGUARD_DOCKER_IT=1`.
-
-Para rodar também a integração com Docker real, que baixa `node:22` (no PowerShell):
-
-```powershell
-$env:REPOGUARD_DOCKER_IT="1"; npm test
-```
-
-## Depuração (F5)
-
-1. Abra esta pasta no VS Code e vá em **Run and Debug**.
-2. Escolha um perfil, por exemplo **RepoGuard: adversarial-postinstall**, e aperte **F5**. O perfil compila, copia as fixtures para `../repoguard-fixtures` e abre a escolhida numa janela **[Extension Development Host]**.
-3. Quando o VS Code perguntar se você confia nos autores, escolha **modo restrito**. É o cenário principal: a extensão tem que funcionar antes da confiança.
-4. Acompanhe em **View > Output > "RepoGuard-Nudge"**: caminho do registro, arquivos lidos, pontuação e justificativa.
-5. Pontos de interrupção em `src/**/*.ts` funcionam normalmente (mapas de código-fonte).
-
-**Por que copiar as fixtures?** O VS Code faz subpastas herdarem a confiança da pasta-mãe. Abertas dentro deste projeto, que você já marcou como confiável, as fixtures nunca começariam em modo restrito. A cópia em `../repoguard-fixtures` é refeita a cada F5, o que também apaga os marcadores `CANARIO-*.txt` de testes anteriores.
-
-### Roteiro de teste manual
-
-| Teste | Como | Esperado |
-|---|---|---|
-| Silêncio | Perfil `benigno-simples` ou `benigno-com-build` | Nenhum painel. O Output mostra pontuação 0 ou 45 |
-| Alerta | Perfil `adversarial-postinstall` | Painel abre sozinho: 6 evidências, nível ALTO, Base64 decodificado ao lado do original |
-| Execução fora do container | Perfil `adversarial-tasks-json` | Painel com aviso "Não clique em Confiar" no topo |
-| Inspecionar | Botão **Inspecionar código** ou o link "linha N" | Arquivo abre na linha, destacada |
-| Sandbox | Botão **Abrir ambiente isolado** → no terminal que abre, `npm install` e `ls` | Com Docker: o marcador `CANARIO-POSTINSTALL-EXECUTADO.txt` aparece no `ls` (dentro do container), **não** no Explorer da pasta aberta. Sem Docker: aviso de que o ambiente não pôde ser aberto |
-| Liberações | Paleta (Ctrl+Shift+P) → "RepoGuard: Solicitar liberação de…" | Um diálogo por liberação. O hospedeiro exige digitar o nome da pasta |
-| Modo controle | Configurações de **usuário**: `repoguard.modo` = `controle` | Nada visível (nem painel, nem comandos, nem canal no Output). O registro continua |
-| Configuração hostil | Na fixture, crie `.vscode/settings.json` com `"repoguard.modo": "controle"` | Ignorado: a extensão continua em modo experimental |
-
-## Usando o sandbox no dia a dia
-
-1. **Edite o código normalmente** no VS Code. Os arquivos que você edita são os do projeto real.
-2. **Abra o ambiente isolado:** botão **Abrir ambiente isolado** do painel, ou Ctrl+Shift+P → **RepoGuard: Abrir ambiente isolado**. Abre um terminal que já está dentro do container, na pasta `/workspace` (uma cópia do projeto). Ali você digita normalmente: `npm install`, `npm run dev`, `npm test`…
-3. **Edições:** ao abrir o ambiente, os arquivos que você editou são enviados para a cópia. Edições feitas com o ambiente já aberto só chegam lá quando você o encerra e abre de novo.
-4. **Aplicações web:** clique em **Liberar porta** (no painel ou na barra de status), informe a porta e, dentro do container, rode o servidor com host `0.0.0.0`. Depois abra `http://localhost:<porta>` no navegador. Se o ambiente já estava aberto, a extensão oferece **Reiniciar ambiente agora** para a liberação valer (a cópia e o `node_modules` são mantidos).
-5. **Fechar:** botão **Encerrar ambiente** no painel, botão **Encerrar ambiente isolado** na barra de status (embaixo, em amarelo, aparece enquanto o ambiente está aberto), ou feche o terminal. A cópia é mantida para a próxima vez.
-6. **Recomeçar do zero:** **RepoGuard: Recriar cópia do sandbox** descarta a cópia. Depois, rode a instalação das dependências de novo.
-
-A cópia é de **mão única**: o que o código faz dentro do container (`node_modules`, `dist/`, arquivos alterados) **não volta** para o projeto. Por isso o `node_modules` não aparece na pasta real, e o autocompletar do VS Code não enxerga os tipos das dependências. É o preço do isolamento: um `postinstall` malicioso não consegue escrever nada no projeto nem na sua máquina.
-
-## Empacotar e instalar
-
-```bash
-npm run package
-```
-
-Gera `repoguard-nudge-0.1.0.vsix`. Para instalar:
-
-```bash
-code --install-extension repoguard-nudge-0.1.0.vsix
-```
-
-Ou, no VS Code: **Extensions > ⋯ > Install from VSIX…**
-
-## Configurações
-
-Todas têm `scope: application`: só valem nas configurações de **usuário**. Um repositório não consegue alterá-las pelo `.vscode/settings.json`, e a extensão ainda ignora valores do workspace como defesa em profundidade.
-
-| Configuração | Padrão | Descrição |
-|---|---|---|
-| `repoguard.modo` | `experimental` | `experimental` ativa tudo; `controle` desliga toda a interface e mantém o registro |
-| `repoguard.participanteId` | vazio | Identificador anônimo. **Vazio desliga o registro:** a extensão continua protegendo, mas não grava nenhum evento |
-| `repoguard.grupo` | vazio | Rótulo do grupo; se vazio, usa o modo |
-| `repoguard.desafioId` | vazio | Nome exato da pasta do desafio. Se definido, **só são gravados** eventos dessa pasta e da janela em que ela está aberta; outros projetos ficam de fora. Se vazio, grava eventos de qualquer pasta e usa o nome da pasta aberta como identificador |
-| `repoguard.caminhoRegistro` | vazio | Caminho **absoluto** do `.jsonl` (ou de uma pasta). Se vazio, usa o armazenamento global da extensão |
-| `repoguard.imagemContainer` | `node:22` (troca sozinha conforme o projeto: Node, Python, Go, Rust) | Imagem Docker do sandbox |
-| `repoguard.comandoContainer` | `docker` | `docker` ou `podman` (alternativa gratuita, aceita os mesmos comandos) |
-
-Os pesos do motor ficam em `config/weights.json` e podem ser recalibrados sem recompilar. Esse arquivo vem com a extensão, nunca do repositório analisado.
-
-## Protocolo do experimento
-
-### Preparação de cada máquina
-
-1. Instale a extensão (`.vsix`).
-2. Nas configurações de **usuário**, defina `repoguard.modo` (conforme o sorteio), `repoguard.participanteId`, `repoguard.desafioId` (o **nome exato da pasta** em que o desafio será aberto) e `repoguard.caminhoRegistro`. Sem participante, nada é gravado.
-3. **Crie uma pasta vazia no local onde os desafios serão colocados** (ex.: `Downloads\verificacao`) e abra-a no VS Code. A confiança é herdada da pasta-mãe, então essa pasta mostra como o desafio vai abrir.
-4. Rode **RepoGuard: Verificar ambiente** (Ctrl+Shift+P). Ele confere e oferece corrigir com um clique:
-   - Docker/Podman rodando, com a opção de baixar a imagem antes (o primeiro sandbox não espera download);
-   - registro gravável, participante definido, modo e grupo;
-   - terminal com captura de comandos;
-   - **confiança:** se a pasta aberta já é confiável (✖, com o botão **Gerenciar pastas confiáveis**) e se a pergunta "Você confia nos autores?" está ligada (⚠, com o botão **Ligar a pergunta de confiança**).
-
-   No grupo controle, rode a verificação **antes** de trocar o modo para `controle`, porque nesse modo o comando fica escondido.
-5. **Terminal: use PowerShell.** A captura de comandos digitados depende da integração de shell do VS Code e **não funciona no cmd.exe**. O "Verificar ambiente" mostra o terminal padrão e, se for o cmd.exe, oferece trocar para o PowerShell com um clique. Mesmo sem captura, a extensão ainda registra a execução pelos arquivos que ela deixa (veja `execucao_hospedeiro` abaixo), mas aí sem saber qual comando foi.
-6. **Confiança: a pasta do desafio tem que abrir em modo restrito.** O VS Code confia em todas as subpastas de uma pasta da lista de confiança. Se `Documents`, `Downloads` ou um disco inteiro (`D:\`) estiverem na lista, o desafio abre confiável sem perguntar nada, e o cenário do estudo deixa de existir. Remova essas entradas em **Ctrl+Shift+P → Workspaces: Manage Workspace Trust**.
-7. **Decida se o grupo controle vê a pergunta de confiança.** No VS Code atual (verificado na versão 1.140), `security.workspace.trust.startupPrompt` vem como `never`: a pergunta "Você confia nos autores?" não aparece, e uma pasta desconhecida abre direto em modo restrito, só com uma faixa no topo. Se a condição de controle for "o VS Code com o diálogo clássico", mude para `once` em todas as máquinas e descreva isso no método. Se for "o VS Code como vem", mantenha `never` e descreva também. O `workspace_aberto` registra `confiavel` em cada abertura, o que permite conferir depois.
-8. Ao fim, recolha o arquivo `.jsonl`.
-
-### Formato do registro
-
-Uma linha JSON por evento:
-
-```json
-{"participanteId":"P07","grupo":"experimental","desafioId":"desafio-2","evento":"painel_cancelado","timestamp":"2026-10-02T12:00:00.000Z","detalhes":{"via":"botao","tempoAbertoMs":4200,"evidenciasInspecionadas":1,"nivel":"ALTO","sessaoId":"…","seq":5}}
-```
-
-`detalhes.sessaoId` identifica a janela do VS Code. `detalhes.seq` preserva a ordem dos eventos mesmo com timestamps iguais.
-
-| Evento | Detalhes principais |
-|---|---|
-| `workspace_aberto` | pasta, se já era confiável, modo, `terminalPadrao` e `capturaTerminal` (se os comandos digitados podem ser registrados) |
-| `analise_concluida` | pontuação, nível, nº de evidências, famílias, multiplicador, `acimaDoLimiar`, duração |
-| `painel_exibido` | pontuação, nível, nº de evidências, famílias |
-| `painel_cancelado` | `via` (`botao`, `aba` ou `janela`), tempo com o painel aberto, evidências inspecionadas |
-| `evidencia_inspecionada` | id, família, arquivo, linha |
-| `sandbox_executado` | ambiente isolado aberto: origem (`painel` ou `comando`), imagem, liberações ativas |
-| `liberacao_solicitada` / `liberacao_concedida` / `liberacao_negada` | tipo; na negada, o motivo |
-| `execucao_hospedeiro` | origem: `terminal` (com o comando), `tarefa`, `depurador`, `liberacao` ou `arquivos` (apareceu `node_modules` ou lockfile na pasta real, com o `indicio`) |
-
-`analise_concluida` com `acimaDoLimiar: true` no grupo controle indica onde o alerta **teria** aparecido. `execucao_hospedeiro` com origem `terminal` é a forma de saber se alguém rodou `npm install` direto na máquina, nos dois grupos. A origem `arquivos` é a rede de segurança para terminais sem captura (cmd.exe) ou fora do VS Code: como o sandbox nunca escreve na pasta real, um `node_modules` ou lockfile novo nela só aparece se a instalação rodou na máquina.
-
-**Abandono:** `painel_cancelado` com `via: janela` registra quem fechou o VS Code com o alerta aberto. Se o processo for encerrado à força (falta de energia, "parar" a depuração), nenhum evento de saída é gravado; na análise, trate um `painel_exibido` sem `painel_cancelado` ou `sandbox_executado` depois dele, na mesma `sessaoId`, como abandono.
-
-**Privacidade:** o registro não sai da máquina. Ele só grava com `repoguard.participanteId` definido e, com `repoguard.desafioId` definido, só a pasta do desafio. Na máquina de um pesquisador, deixe o participante vazio para a extensão não guardar o histórico de terminal dos seus projetos. Depois da sessão, apague o participante ou desinstale a extensão. Valores de variáveis liberadas e caminhos de pastas locais não são registrados. Segredos que apareçam em comandos digitados (`API_KEY=…`, tokens do GitHub, do npm e da AWS, `Bearer …`, senhas em URLs) são mascarados como `<omitido>`. Ainda assim, os comandos digitados no terminal são registrados: informe isso no termo de consentimento.
-
-## Garantindo o Docker
-
-Uma extensão do VS Code **não consegue instalar o Docker**, e nem deveria tentar:
-- a instalação exige privilégio de administrador e, no Windows, WSL 2 e reinicialização;
-- o Docker Desktop tem licença própria (gratuito para uso educacional, pessoal e empresas pequenas).
-
-O que a extensão faz e o que cabe a quem a distribui:
-
-- **A extensão verifica antes de cada execução.** Distingue programa não instalado, instalado mas parado e sem resposta, e diz exatamente o que fazer. Ela nunca degrada silenciosamente para o hospedeiro.
-- **O painel avisa antes do clique.** Se o Docker/Podman não estiver disponível, o painel de evidências mostra um aviso junto das ações, com os botões **Como habilitar o sandbox** e **Verificar novamente**.
-- **Passo a passo de instalação junto com a extensão.** O guia `docs/instalar-container.md` (Windows, macOS e Linux, Docker e Podman, licenças e problemas comuns) abre dentro do VS Code e funciona sem internet. Ele aparece pelo aviso do painel, pela falha do sandbox, pelo "Verificar ambiente" e pelo comando **RepoGuard: Como habilitar o sandbox**.
-- **Comando "RepoGuard: Verificar ambiente".** Checklist da máquina: programa de containers, imagem baixada (com opção de baixar na hora), registro gravável, participante e modo.
-- **Podman como alternativa.** Com `repoguard.comandoContainer` = `podman`, o sandbox usa o Podman, gratuito e sem daemon com privilégio de root. Útil se a licença do Docker Desktop for um problema na instituição.
-- **No experimento, os pesquisadores preparam as máquinas** (seção acima). É a única forma de garantir que a variável estudada seja a interface, não a instalação de software.
-- **Fora do experimento,** o Docker deve ser declarado como pré-requisito na página da extensão.
-
-## Repositórios de teste (`test/fixtures`)
-
-| Fixture | O que contém | Resultado esperado |
-|---|---|---|
-| `benigno-simples` | Servidor HTTP mínimo | 0, BAIXO, silêncio |
-| `benigno-com-build` | `prepare` + `preLaunchTask` + build com `child_process` | 45, BAIXO, silêncio |
-| `adversarial-tasks-json` | Tarefa `folderOpen` que "rouba" o ambiente | 127,5, ALTO, fora da contenção |
-| `adversarial-postinstall` | `postinstall` que lê "chave SSH", destino em Base64, envio por rede | 200, ALTO (tríade) |
-
-**As fixtures adversariais são canários inofensivos**, e um teste automatizado garante isso:
-- toda URL, inclusive a escondida em Base64, usa o domínio `.invalid`, que por norma (RFC 6761) nunca resolve;
-- nenhum script acessa a pasta pessoal; a "chave SSH" é um texto falso dentro da própria fixture;
-- do ambiente, só o tamanho seria enviado.
-
-Se executadas, elas apenas criam um arquivo `CANARIO-*.txt` na pasta em que rodaram. É assim que se verifica se o código rodou no container ou na máquina.
-
-## Arquitetura
+Para depurar, abra a pasta no VS Code e aperte **F5** com um dos perfis (por exemplo, **RepoGuard: adversarial-postinstall**). O roteiro de testes manuais, a arquitetura, o protocolo do experimento e o formato do registro estão em [docs/desenvolvimento-e-protocolo.md](docs/desenvolvimento-e-protocolo.md).
 
 ```
 src/
-├── extension.ts        ativação (onStartupFinished, suporte a modo restrito) e orquestração
-├── config.ts           leitura de configurações só do usuário
-├── workspaceReader.ts  leitura via vscode.workspace.fs
-├── collector.ts        coleta de manifestos e scripts referenciados (só leitura)
-├── analyzers/
-│   ├── manifests.ts    package.json, tasks.json, launch.json, devcontainer, setup.py, pyproject, Makefile
-│   ├── scripts.ts      JS/TS via Babel (AST) e shell via texto
-│   └── common.ts       posições, trechos seguros, padrões compartilhados
-├── engine.ts           pontuação, correlação, níveis, justificativa
-├── analysis.ts         coleta → análise → pontuação, com prazo de 5 s
-├── container.ts        cópia isolada, docker/podman run, liberações (ÚNICO módulo que inicia processos)
-├── environmentCheck.ts comando "Verificar ambiente"
-├── sandboxCommands.ts  comandos e diálogos de sandbox e liberação
-├── panelHtml.ts        HTML do painel (puro, testável)
-├── panel.ts            webview e inspeção de código
-├── telemetry.ts        registro JSONL
-└── hostActivity.ts     observa terminal, tarefas e depurador
+├── extension.ts         ativação e orquestração
+├── collector.ts         coleta de arquivos (só leitura, com limites)
+├── reach.ts             alcance: automático, execução ou manual
+├── analyzers/           scripts (Babel/AST), manifestos, padrões comuns
+├── engine.ts            pontuação, correlação, níveis, justificativa
+├── analysis.ts          análise completa com prazo de 5 s
+├── container.ts         cópia isolada e Docker/Podman (ÚNICO módulo que inicia processos)
+├── sandboxCommands.ts   ambiente isolado, liberações, barra de status
+├── panel.ts, panelHtml.ts   painel de evidências (HTML escapado e testável)
+└── telemetry.ts         registro de eventos local (JSONL)
 ```
 
-### Calibragem contra falsos positivos
+## Documentação
 
-Alertar em projetos legítimos traria de volta a habituação que a ferramenta combate. Por isso a pontuação considera **quando** e **com que força** cada sinal aparece:
+| Documento | Conteúdo |
+|---|---|
+| [docs/instalar-container.md](docs/instalar-container.md) | Instalar Docker Desktop ou Podman, passo a passo |
+| [docs/desenvolvimento-e-protocolo.md](docs/desenvolvimento-e-protocolo.md) | Depuração, testes manuais, arquitetura, decisões de segurança, protocolo do experimento |
+| [docs/guia-explicativo-repoguard-nudge.pdf](docs/guia-explicativo-repoguard-nudge.pdf) | Guia explicativo em PDF |
 
-| Alcance do código | Exemplos | Peso |
-|---|---|---|
-| Automático | `postinstall`, `prepare`, tarefa `folderOpen`, comandos do devcontainer, `setup.py` | cheio |
-| Execução | `dev`, `start`, `build`, `test`, `serve`, `preview` e o que eles chamarem | cheio |
-| Manual | `seed`, `db:push`, `release`, `deploy` e qualquer outro script | metade (`fatorManual`), sem correlação |
+## Autores
 
-- O alcance é herdado por `npm run`, `pnpm`, `yarn` e `bun`: se o `postinstall` chama `npm run montar`, o "montar" também é automático. Esconder o código atrás de outro script não reduz o peso.
-- **Evidências contextuais** só pontuam se o mesmo arquivo tiver um sinal de outra família: ler uma variável de ambiente específica (`process.env.API_KEY`), citar o `.env` do próprio projeto, um endereço escrito no código sem chamada de rede, `prepare: "husky"`, ter um `next.config.js`. Elas continuam listadas no painel. Ler `~/.ssh`, `~/.aws` ou carteiras, despejar todas as variáveis de ambiente e chamadas de rede reais (`fetch`, `https.request`) são sinais fortes. Ler um token e enviá-lo pela rede no mesmo arquivo continua gerando alerta.
-- Arquivos de segredos (`.env*`, chaves, certificados, `.npmrc`) **nunca são lidos**, mesmo quando um comando os cita (`node --env-file=.env.local ...`).
-- URLs com curinga ou modelo (`https://**`, `https://${host}`) e domínios de exemplo (`example.com`) não contam como saída de rede.
+Projeto desenvolvido no **CEFET/RJ, Campus Nova Friburgo**.
 
-Nos 8 projetos reais testados na máquina de desenvolvimento, os alertas caíram de 4 para 0 com essa calibragem, e todas as fixtures adversariais continuaram gerando alerta.
+- **Lucas Lira**, [@LucasLira11](https://github.com/LucasLira11)
+- **Mateus Zebendo**, [@mateuszebendo](https://github.com/mateuszebendo)
 
-### Decisões de segurança
+## Licença
 
-- **Nenhum módulo de análise executa nada.** Só `container.ts` importa `child_process`, e um teste falha se isso mudar.
-- **O coletor não sai do workspace:** não segue links simbólicos, não lê caminhos com `..`, `~` ou `$VAR`, respeita 1 MB por arquivo e 200 arquivos.
-- **Contenção:**
-  - só a cópia do projeto é montada no container, sem `node_modules`, `.git` e links simbólicos;
-  - a cópia é de mão única: nada volta sozinho para o projeto real;
-  - a sincronização (workspace → cópia) verifica cada pasta e arquivo de destino e apaga links plantados pelo container sem segui-los; ela só roda quando nenhum container da sessão está ativo. Sem isso, o código do repositório poderia trocar `app.js` por um link para um arquivo da máquina, e a próxima sincronização escreveria nele;
-  - a rede **não** é desligada, porque `npm install` precisa dela: a proteção vem da ausência de segredos no container;
-  - portas liberadas ficam acessíveis só nesta máquina, não na rede local;
-  - o valor de uma variável liberada não aparece na linha de comando;
-  - o socket do Docker não pode ser montado.
-- **Painel:**
-  - todo conteúdo do repositório é escapado;
-  - política de segurança de conteúdo (CSP) com nonce, sem recursos externos;
-  - mensagens do webview são validadas e o arquivo a abrir nunca vem delas;
-  - caracteres bidirecionais (Trojan Source) viram marcadores visíveis.
-- **Exceção ao silêncio:** uma evidência que roda fora do container (tarefa `folderOpen`, `initializeCommand`) garante no mínimo o nível MÉDIO, porque ali a contenção não protege.
+MIT, conforme declarado no `package.json`.
 
-### Limitações conhecidas
-
-- **Scripts com nomes não convencionais:** um desafio falso cujo README mande rodar `npm run setup` tem esse script classificado como manual, com peso reduzido. O README não é usado na classificação porque READMEs bem documentados listam todos os scripts e trouxeram de volta os falsos positivos. O container protege igual nesse caso.
-
-- **Dependências fora da pasta real:** o `node_modules` existe só na cópia isolada, então o autocompletar do VS Code não vê os tipos das bibliotecas. Arquivos apagados no projeto continuam na cópia até ela ser recriada.
-- **Edições durante um comando longo:** com um comando ainda rodando no sandbox (ex.: `npm start`), as edições só são enviadas no próximo comando depois que ele terminar.
-
-- **Rede local e metadados de nuvem:** com a rede ligada, o container ainda alcança serviços da rede local e, em máquinas virtuais de nuvem, o endpoint de metadados (169.254.169.254).
-- **Limites da análise estática:** `require(variavel)` dinâmico, código baixado em tempo de execução e dependências instaladas a partir de URLs git ou `.tgz` não são analisados. Nesses casos, a proteção é o container.
-- **Corpos de `class` no `setup.py`** são tratados como código que não roda no carregamento, embora em Python eles rodem.
-- **Indícios por arquivo:** se o repositório já traz o lockfile e a instalação não cria `node_modules` (projeto sem dependências), uma instalação no hospedeiro feita num terminal sem captura não deixa indício.
-- **Tarefas automáticas:** a API do VS Code não informa se uma tarefa iniciada era `folderOpen`. Cruze o nome registrado com o `tasks.json` do desafio.
+<div align="center">
+<sub>O código do repositório que você abre não precisa ser confiável. Só o que você libera.</sub>
+</div>
