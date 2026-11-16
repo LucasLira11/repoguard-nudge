@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="95 90 210 210" width="128" height="128" role="img" aria-label="RepoGuard Nudge">
+  <title>RepoGuard Nudge</title>
+  <defs>
+    <clipPath id="i-escudo"><path d="M214.5 94.3 L288.46 118.95 Q297 121.8 297 130.8 L297 176 C297 176 296.5 246 214.5 283.6 C132.5 246 132 176 132 176 L132 130.8 Q132 121.8 140.54 118.95 Z"/></clipPath>
+    <mask id="i-recorte" maskUnits="userSpaceOnUse" x="0" y="0" width="900" height="400">
+      <rect width="900" height="400" fill="#fff"/>
+      <path d="M110.8 198.5 C112.5 220 129 234 147 235 L148.5 247.5 L170 224.5 L141.5 210 L144 222.2 C130 222.5 113 215 110.8 198.5 Z" fill="#000" stroke="#000" stroke-width="14" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#i-recorte)">
+    <path d="M214.5 94.3 L288.46 118.95 Q297 121.8 297 130.8 L297 176 C297 176 296.5 246 214.5 283.6 C132.5 246 132 176 132 176 L132 130.8 Q132 121.8 140.54 118.95 Z" fill="#172D53"/>
+    <path d="M0 0 H214.5 V400 H0 Z" fill="#203764" clip-path="url(#i-escudo)"/>
+  </g>
+  <path d="M197.4 145.7 L204 156.4 L179.7 181.4 L204 206.4 L197.4 217.4 L163.4 182.6 Q161.4 181.4 163.4 180.2 Z" fill="#fff"/>
+  <path d="M231.4 145.7 L265.3 180.2 Q267.3 181.4 265.3 182.6 L231.4 217.4 L225.3 206.4 L249.6 181.4 L225.3 156.4 Z" fill="#fff"/>
+  <path d="M110.8 198.5 C112.5 220 129 234 147 235 L148.5 247.5 L170 224.5 L141.5 210 L144 222.2 C130 222.5 113 215 110.8 198.5 Z" fill="#D7A02A"/>
+</svg>
