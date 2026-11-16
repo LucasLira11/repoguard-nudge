@@ -34,6 +34,11 @@ export class SandboxController implements vscode.Disposable {
   private output: vscode.OutputChannel | undefined;
   /** Terminais abertos dentro do container interativo, por pasta. */
   private readonly terminals = new Map<string, Set<vscode.Terminal>>();
+  /** Avisa o painel quando o ambiente abre/fecha ou uma liberação muda. */
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly aoMudar = this.changed.event;
+  /** Atalhos fixos na barra de status, visíveis só enquanto o ambiente isolado está aberto. */
+  private readonly statusItems: vscode.StatusBarItem[] = [];
 
   constructor(
     private readonly getSettings: () => ExtensionSettings,
@@ -42,6 +47,7 @@ export class SandboxController implements vscode.Disposable {
   ) {}
 
   register(context: vscode.ExtensionContext): void {
+    this.createStatusItems();
     context.subscriptions.push(
       this,
       // A contenção tem uma porta de entrada só: o terminal dentro do container.
@@ -66,6 +72,46 @@ export class SandboxController implements vscode.Disposable {
     }
     this.sessions.clear();
     this.output?.dispose();
+    for (const item of this.statusItems) {
+      item.dispose();
+    }
+    this.changed.dispose();
+  }
+
+  /** Situação do ambiente isolado de uma pasta, para o painel. */
+  estadoAmbiente(folder: vscode.WorkspaceFolder): { ativo: boolean; portas: number[] } {
+    const session = this.sessions.get(folder.uri.toString());
+    return {
+      ativo: session?.interativoAtivo === true,
+      portas: (session?.concessoes ?? []).flatMap((g) => (g.tipo === 'porta' ? [g.portaHost] : [])),
+    };
+  }
+
+  private createStatusItems(): void {
+    const stop = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+    stop.text = '$(debug-stop) Encerrar ambiente isolado';
+    stop.tooltip = 'RepoGuard: derruba o container. A cópia dos arquivos é mantida.';
+    stop.command = 'repoguard.encerrarSandboxInterativo';
+    stop.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    const port = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+    port.text = '$(plug) Liberar porta';
+    port.tooltip = 'RepoGuard: permite abrir o site do projeto no navegador (http://localhost).';
+    port.command = 'repoguard.liberarPorta';
+    this.statusItems.push(stop, port);
+  }
+
+  /** Atualiza painel e barra de status. No modo controle a barra nunca aparece. */
+  private notifyChange(): void {
+    this.changed.fire();
+    const visivel =
+      this.getSettings().modo !== 'controle' && [...this.sessions.values()].some((s) => s.interativoAtivo);
+    for (const item of this.statusItems) {
+      if (visivel) {
+        item.show();
+      } else {
+        item.hide();
+      }
+    }
   }
 
   /** No modo controle a interface não existe, nem por atalho de teclado. */
@@ -118,8 +164,8 @@ export class SandboxController implements vscode.Disposable {
    * e persistente (instalar, rodar, testar) sem tocar na máquina do usuário.
    * O container fica de pé até o último terminal ser fechado.
    */
-  async openInteractive(origem: 'painel' | 'comando' = 'comando'): Promise<void> {
-    const folder = await this.pickFolder();
+  async openInteractive(origem: 'painel' | 'comando' = 'comando', folderArg?: vscode.WorkspaceFolder): Promise<void> {
+    const folder = folderArg ?? (await this.pickFolder());
     if (folder === undefined) {
       return;
     }
@@ -151,40 +197,69 @@ export class SandboxController implements vscode.Disposable {
     set.add(terminal);
     this.terminals.set(key, set);
     terminal.show();
+    this.notifyChange();
     if (started.novo) {
       out.appendLine(`\n[RepoGuard] Ambiente isolado aberto [container ${session.image}${describeGrants(session.concessoes)}].`);
       this.record('sandbox_executado', { origem, imagem: session.image, concessoes: session.concessoes.map((g) => g.tipo) });
-      void vscode.window.showInformationMessage(
-        'RepoGuard: ambiente isolado aberto. Dentro do terminal, /workspace é uma cópia do projeto: o seu computador, suas chaves e variáveis não estão acessíveis. Para abrir um servidor no navegador, libere a porta antes e use 0.0.0.0 como host. Fechar o último terminal encerra o ambiente.',
-      );
+      const liberar = 'Liberar porta';
+      const encerrar = 'Encerrar ambiente';
+      void vscode.window
+        .showInformationMessage(
+          'RepoGuard: ambiente isolado aberto. No terminal, /workspace é uma cópia do projeto: seu computador, chaves e variáveis não estão acessíveis. Para abrir um servidor no navegador, libere a porta e use 0.0.0.0 como host.',
+          liberar,
+          encerrar,
+        )
+        .then((choice) =>
+          choice === liberar
+            ? vscode.commands.executeCommand('repoguard.liberarPorta')
+            : choice === encerrar
+              ? vscode.commands.executeCommand('repoguard.encerrarSandboxInterativo')
+              : undefined,
+        );
     }
   }
 
   /** Derruba o container interativo, mesmo com terminais abertos. */
-  async closeInteractive(): Promise<void> {
-    const folder = await this.pickFolder();
+  async closeInteractive(folderArg?: vscode.WorkspaceFolder): Promise<void> {
+    const folder = folderArg ?? (await this.pickFolder());
     if (folder === undefined) {
       return;
     }
-    const key = folder.uri.toString();
-    const session = this.sessions.get(key);
+    const session = this.sessions.get(folder.uri.toString());
     if (session === undefined || !session.interativoAtivo) {
       void vscode.window.showInformationMessage('RepoGuard: não há ambiente isolado aberto.');
       return;
     }
+    await this.stopAndCloseTerminals(folder, session);
+    this.notifyChange();
+    void vscode.window.showInformationMessage('RepoGuard: ambiente isolado encerrado. A cópia do projeto foi mantida.');
+  }
+
+  private async stopAndCloseTerminals(folder: vscode.WorkspaceFolder, session: SandboxSession): Promise<void> {
+    const key = folder.uri.toString();
     await session.stopInteractive();
     for (const terminal of this.terminals.get(key) ?? []) {
       terminal.dispose();
     }
+    // Remove o registro antes de reabrir: o fechamento tardio dos terminais antigos
+    // não pode derrubar o container novo (ver onTerminalClosed).
     this.terminals.delete(key);
-    void vscode.window.showInformationMessage('RepoGuard: ambiente isolado encerrado. A cópia do projeto foi mantida.');
+  }
+
+  /** Reabre o ambiente para uma liberação nova valer; a cópia (e o node_modules) são mantidos. */
+  private async restartInteractive(folder: vscode.WorkspaceFolder): Promise<void> {
+    const session = this.sessions.get(folder.uri.toString());
+    if (session?.interativoAtivo === true) {
+      await this.stopAndCloseTerminals(folder, session);
+    }
+    await this.openInteractive('comando', folder);
   }
 
   private onTerminalClosed(terminal: vscode.Terminal): void {
     for (const [key, set] of this.terminals) {
       if (set.delete(terminal) && set.size === 0) {
         this.terminals.delete(key);
-        void this.sessions.get(key)?.stopInteractive();
+        void this.sessions.get(key)?.stopInteractive().then(() => this.notifyChange());
         this.channel().appendLine('[RepoGuard] Último terminal fechado: ambiente isolado encerrado (a cópia foi mantida).');
       }
     }
@@ -277,11 +352,20 @@ export class SandboxController implements vscode.Disposable {
     const session = this.session(folder);
     session.addGrant(grant);
     this.record('liberacao_concedida', { tipo: grant.tipo, ...detalhes });
-    void vscode.window.showInformationMessage(
-      session.interativoAtivo
-        ? `RepoGuard: liberação concedida, mas o ambiente isolado de "${folder.name}" já está aberto. Encerre-o (RepoGuard: Encerrar ambiente isolado) e abra de novo para ela valer.`
-        : `RepoGuard: liberação concedida. Ela vale para o próximo ambiente isolado de "${folder.name}".`,
-    );
+    if (session.interativoAtivo) {
+      const reiniciar = 'Reiniciar ambiente agora';
+      void vscode.window
+        .showInformationMessage(
+          `RepoGuard: liberação concedida, mas ela só vale quando o ambiente isolado de "${folder.name}" for reaberto. Reiniciar agora? Os terminais abertos são fechados; a cópia e o node_modules são mantidos.`,
+          reiniciar,
+        )
+        .then((choice) => (choice === reiniciar ? this.guard(() => this.restartInteractive(folder)) : undefined));
+    } else {
+      void vscode.window.showInformationMessage(
+        `RepoGuard: liberação concedida. Ela vale para o próximo ambiente isolado de "${folder.name}".`,
+      );
+    }
+    this.notifyChange();
   }
 
   async requestPort(): Promise<void> {

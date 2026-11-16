@@ -97,18 +97,21 @@ export function activate(context: vscode.ExtensionContext): void {
           (settings.desafioId !== '' ? ` (só a pasta "${settings.desafioId}")` : ''),
   );
 
-  EvidencePanel.configure((force) => {
-    if (force) {
-      dockerCache = undefined;
-    }
-    return sandboxStatus();
-  });
-
-  new SandboxController(
+  const sandbox = new SandboxController(
     () => settings,
     (folder) => analyses.get(folder.uri.toString()),
     record,
-  ).register(context);
+  );
+  sandbox.register(context);
+  EvidencePanel.configure(
+    (force) => {
+      if (force) {
+        dockerCache = undefined;
+      }
+      return sandboxStatus();
+    },
+    { estado: (folder) => sandbox.estadoAmbiente(folder), aoMudar: (listener) => sandbox.aoMudar(listener) },
+  );
 
   context.subscriptions.push(
     ...watchHostExecution(record),

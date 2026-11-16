@@ -5,6 +5,12 @@ import { PanelModel, parsePanelMessage, renderPanelHtml } from './panelHtml';
 import { RecordEvent } from './sandboxCommands';
 import { AnalysisResult, Evidence } from './types';
 
+/** Estado do ambiente isolado, fornecido pelo controlador do sandbox. */
+export interface AmbienteSource {
+  estado(folder: vscode.WorkspaceFolder): NonNullable<PanelModel['ambiente']>;
+  aoMudar(listener: () => void): vscode.Disposable;
+}
+
 /**
  * Painel de evidências (webview). Um único painel, reaproveitado: abrir a
  * análise de outra pasta substitui o conteúdo.
@@ -27,8 +33,11 @@ export class EvidencePanel implements vscode.Disposable {
     }
   }
 
-  static configure(checkSandbox: (force: boolean) => Promise<DockerStatus>): void {
+  private static ambiente: AmbienteSource | undefined;
+
+  static configure(checkSandbox: (force: boolean) => Promise<DockerStatus>, ambiente?: AmbienteSource): void {
     EvidencePanel.checkSandbox = checkSandbox;
+    EvidencePanel.ambiente = ambiente;
   }
 
   private readonly panel: vscode.WebviewPanel;
@@ -94,6 +103,15 @@ export class EvidencePanel implements vscode.Disposable {
 
     this.panel.webview.onDidReceiveMessage((raw: unknown) => void this.onMessage(raw), undefined, this.disposables);
     this.panel.onDidDispose(() => this.dispose(), undefined, this.disposables);
+    // Abrir/encerrar o ambiente ou liberar porta atualiza os botões na hora.
+    const watch = EvidencePanel.ambiente?.aoMudar(() => {
+      if (!this.disposed) {
+        this.render();
+      }
+    });
+    if (watch !== undefined) {
+      this.disposables.push(watch);
+    }
     this.render();
   }
 
@@ -161,6 +179,7 @@ export class EvidencePanel implements vscode.Disposable {
         pasta: this.folder.name,
         resultado: this.resultado,
         ...(this.sandbox !== undefined ? { sandbox: this.sandbox } : {}),
+        ...(EvidencePanel.ambiente !== undefined ? { ambiente: EvidencePanel.ambiente.estado(this.folder) } : {}),
       },
       { nonce },
     );
@@ -182,6 +201,12 @@ export class EvidencePanel implements vscode.Disposable {
       case 'sandbox':
         this.usedSandbox = true;
         await vscode.commands.executeCommand('repoguard.abrirSandboxInterativo', { origem: 'painel' });
+        break;
+      case 'liberarPorta':
+        await vscode.commands.executeCommand('repoguard.liberarPorta');
+        break;
+      case 'encerrarAmbiente':
+        await vscode.commands.executeCommand('repoguard.encerrarSandboxInterativo');
         break;
       case 'cancelar':
         this.closeVia = 'botao';

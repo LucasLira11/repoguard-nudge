@@ -103,6 +103,8 @@ describe('segurança do HTML', () => {
     expect(parsePanelMessage({ type: 'inspecionar' })).toBeUndefined();
     expect(parsePanelMessage({ type: 'guiaInstalacao' })).toEqual({ type: 'guiaInstalacao' });
     expect(parsePanelMessage({ type: 'verificarSandbox' })).toEqual({ type: 'verificarSandbox' });
+    expect(parsePanelMessage({ type: 'liberarPorta' })).toEqual({ type: 'liberarPorta' });
+    expect(parsePanelMessage({ type: 'encerrarAmbiente' })).toEqual({ type: 'encerrarAmbiente' });
     expect(parsePanelMessage({ type: 'executarNoHospedeiro' })).toBeUndefined();
     expect(parsePanelMessage({ type: 'constructor' })).toBeUndefined();
     expect(parsePanelMessage('cancelar')).toBeUndefined();
@@ -133,6 +135,29 @@ describe('conteúdo', () => {
     expect(html).toContain('data-action="sandbox">Abrir ambiente isolado');
     expect(html).toContain('data-action="cancelar">Cancelar');
     expect(html).toContain('Não clique em "Confiar"');
+  });
+
+  it('sempre oferece Liberar porta; com o ambiente fechado o botão principal abre o ambiente', () => {
+    const html = render([ev('EXEC_SISTEMA', 'a.js', 1)]);
+    expect(html).toContain('data-action="liberarPorta">Liberar porta');
+    expect(html).toContain('data-action="sandbox">Abrir ambiente isolado');
+    expect(html).not.toContain('data-action="encerrarAmbiente"');
+    expect(html).not.toContain('class="faixa-ativa"');
+  });
+
+  it('com o ambiente aberto, troca por Encerrar ambiente e mostra as portas liberadas', () => {
+    const resultado = scoreEvidence([ev('EXEC_SISTEMA', 'a.js', 1)]);
+    const html = renderPanelHtml(
+      { pasta: 'x', resultado, ambiente: { ativo: true, portas: [3000, 8080] } },
+      { nonce: NONCE },
+    );
+    expect(html).toContain('data-action="encerrarAmbiente">Encerrar ambiente');
+    expect(html).toContain('data-action="liberarPorta">Liberar porta');
+    expect(html).not.toContain('data-action="sandbox"');
+    expect(html).toContain('Ambiente isolado ativo.');
+    expect(html).toContain('localhost:3000, localhost:8080');
+    const semPorta = renderPanelHtml({ pasta: 'x', resultado, ambiente: { ativo: true, portas: [] } }, { nonce: NONCE });
+    expect(semPorta).toContain('Nenhuma porta liberada ainda.');
   });
 
   it('o conteúdo varia conforme o repositório (alerta polimórfico)', () => {

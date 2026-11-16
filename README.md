@@ -64,8 +64,8 @@ $env:REPOGUARD_DOCKER_IT="1"; npm test
 1. **Edite o código normalmente** no VS Code. Os arquivos que você edita são os do projeto real.
 2. **Abra o ambiente isolado:** botão **Abrir ambiente isolado** do painel, ou Ctrl+Shift+P → **RepoGuard: Abrir ambiente isolado**. Abre um terminal que já está dentro do container, na pasta `/workspace` (uma cópia do projeto). Ali você digita normalmente: `npm install`, `npm run dev`, `npm test`…
 3. **Edições:** ao abrir o ambiente, os arquivos que você editou são enviados para a cópia. Edições feitas com o ambiente já aberto só chegam lá quando você o encerra e abre de novo.
-4. **Aplicações web:** antes de abrir o ambiente, use **RepoGuard: Solicitar liberação de porta** e, dentro do container, rode o servidor com host `0.0.0.0`. Depois abra `http://localhost:<porta>` no navegador.
-5. **Fechar:** feche o terminal ou use **RepoGuard: Encerrar ambiente isolado**. A cópia é mantida para a próxima vez.
+4. **Aplicações web:** clique em **Liberar porta** (no painel ou na barra de status), informe a porta e, dentro do container, rode o servidor com host `0.0.0.0`. Depois abra `http://localhost:<porta>` no navegador. Se o ambiente já estava aberto, a extensão oferece **Reiniciar ambiente agora** para a liberação valer (a cópia e o `node_modules` são mantidos).
+5. **Fechar:** botão **Encerrar ambiente** no painel, botão **Encerrar ambiente isolado** na barra de status (embaixo, em amarelo, aparece enquanto o ambiente está aberto), ou feche o terminal. A cópia é mantida para a próxima vez.
 6. **Recomeçar do zero:** **RepoGuard: Recriar cópia do sandbox** descarta a cópia. Depois, rode a instalação das dependências de novo.
 
 A cópia é de **mão única**: o que o código faz dentro do container (`node_modules`, `dist/`, arquivos alterados) **não volta** para o projeto. Por isso o `node_modules` não aparece na pasta real, e o autocompletar do VS Code não enxerga os tipos das dependências. É o preço do isolamento: um `postinstall` malicioso não consegue escrever nada no projeto nem na sua máquina.

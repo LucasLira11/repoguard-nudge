@@ -18,6 +18,8 @@ export interface PanelModel {
   resultado: AnalysisResult;
   /** Situação do Docker/Podman; ausente enquanto a verificação não terminou. */
   sandbox?: { disponivel: boolean; motivo?: string };
+  /** Ambiente isolado desta pasta: aberto agora? Quais portas foram liberadas? */
+  ambiente?: { ativo: boolean; portas: number[] };
 }
 
 export type PanelMessage =
@@ -25,9 +27,18 @@ export type PanelMessage =
   | { type: 'sandbox' }
   | { type: 'cancelar' }
   | { type: 'guiaInstalacao' }
-  | { type: 'verificarSandbox' };
+  | { type: 'verificarSandbox' }
+  | { type: 'liberarPorta' }
+  | { type: 'encerrarAmbiente' };
 
-const SIMPLE_MESSAGES = new Set(['sandbox', 'cancelar', 'guiaInstalacao', 'verificarSandbox']);
+const SIMPLE_MESSAGES = new Set([
+  'sandbox',
+  'cancelar',
+  'guiaInstalacao',
+  'verificarSandbox',
+  'liberarPorta',
+  'encerrarAmbiente',
+]);
 
 /**
  * Mensagens do webview são validadas e o id é só uma chave de busca: o
@@ -221,6 +232,9 @@ const STYLE = `
   .cartao-nota { margin: 4px 0 0; color: var(--vscode-descriptionForeground); }
   .cartao-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 10px; }
   button.compacto { padding: 3px 12px; }
+  .faixa-ativa { border-left: 4px solid var(--vscode-testing-iconPassed, var(--vscode-focusBorder)); padding: 8px 12px; margin: 14px 0 0;
+                 background: var(--vscode-textBlockQuote-background); }
+  .dica-acoes { margin: -14px 0 20px; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
   .protecao { border-left: 4px solid var(--vscode-testing-iconPassed, var(--vscode-focusBorder)); padding: 6px 12px;
           background: var(--vscode-textBlockQuote-background); }
   .acoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; position: sticky; top: 0; z-index: 1; padding: 8px 0;
@@ -272,6 +286,19 @@ export function renderPanelHtml(model: PanelModel, opts: { nonce: string }): str
   const fora = groups.filter((g) => g.foraDaContencao);
   const first = groups[0]?.evidencias[0];
   const nonce = escapeHtml(opts.nonce);
+  const ativo = model.ambiente?.ativo === true;
+  const portas = model.ambiente?.portas ?? [];
+  // Números vindos da extensão, não do repositório; ainda assim passam por escapeHtml.
+  const faixaAtiva = ativo
+    ? `<div class="faixa-ativa" role="status"><strong>Ambiente isolado ativo.</strong> O código roda dentro do container, numa cópia do projeto.${
+        portas.length > 0
+          ? ` Portas liberadas: ${portas.map((p) => escapeHtml(`localhost:${p}`)).join(', ')}.`
+          : ' Nenhuma porta liberada ainda.'
+      }</div>`
+    : '';
+  const dicaAcoes = ativo
+    ? '<strong>Encerrar ambiente</strong> apaga o container (a cópia dos arquivos é mantida). <strong>Liberar porta</strong> deixa abrir o site do projeto no navegador; vale depois de reiniciar o ambiente.'
+    : '<strong>Abrir ambiente isolado</strong> abre um terminal dentro de um container. <strong>Liberar porta</strong> permite abrir o site do projeto no navegador (faça antes de abrir o ambiente).';
 
   const avisoSandbox =
     model.sandbox === undefined || model.sandbox.disponivel
@@ -318,12 +345,15 @@ export function renderPanelHtml(model: PanelModel, opts: { nonce: string }): str
   ${avisoFora}
   <p class="protecao">Nada deste repositório foi executado. Se você rodar o projeto pelo ambiente isolado, ele funciona
     numa cópia dentro de um container, sem acesso às suas chaves, senhas e arquivos pessoais.</p>
+  ${faixaAtiva}
   ${avisoSandbox}
   <div class="acoes">
     ${first !== undefined ? `<button data-action="inspecionar" data-id="${escapeHtml(first.id)}">Inspecionar código</button>` : ''}
-    <button data-action="sandbox">Abrir ambiente isolado</button>
+    ${ativo ? '<button data-action="encerrarAmbiente">Encerrar ambiente</button>' : '<button data-action="sandbox">Abrir ambiente isolado</button>'}
+    <button class="secundario" data-action="liberarPorta">Liberar porta</button>
     <button class="secundario" data-action="cancelar">Cancelar</button>
   </div>
+  <p class="dica-acoes">${dicaAcoes}</p>
   ${groups.map(renderGroup).join('')}
   <script nonce="${nonce}">${SCRIPT}</script>
 </body>
