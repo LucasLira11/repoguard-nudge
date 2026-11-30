@@ -291,6 +291,8 @@ async function lstatOrUndefined(p: string): Promise<fs.Stats | undefined> {
  * recebe a hora atual). A sincronização compara mtime, então as datas são
  * copiadas explicitamente para o comportamento ser o mesmo nos três sistemas.
  */
+const MTIME_TOLERANCE_MS = 2;
+
 async function preserveTimes(dst: string, srcInfo: fs.Stats): Promise<void> {
   await fs.promises.utimes(dst, srcInfo.atime, srcInfo.mtime);
 }
@@ -345,7 +347,9 @@ export async function syncWorkspace(sourceDir: string, copyDir: string, signal?:
         dstInfo.isFile() &&
         !dstInfo.isSymbolicLink() &&
         dstInfo.size === srcInfo.size &&
-        dstInfo.mtimeMs >= srcInfo.mtimeMs;
+        // Tolerância: o sistema de arquivos guarda nanossegundos, mas a data
+        // gravada por preserveTimes pode sair até ~1 ms mais antiga.
+        dstInfo.mtimeMs + MTIME_TOLERANCE_MS >= srcInfo.mtimeMs;
       if (unchanged) {
         continue;
       }
@@ -428,6 +432,13 @@ export interface DockerRunSpec {
   runtime?: ContainerRuntime;
   /** Sobe em segundo plano (sessão interativa): `docker run -d`. */
   detached?: boolean;
+  /**
+   * Monta a cópia com `:z` para o SELinux (Fedora, RHEL) deixar o container
+   * acessá-la. Sem SELinux a opção é ignorada. Só a cópia é re-rotulada: ela é
+   * descartável. Pastas liberadas do usuário nunca são re-rotuladas, porque o
+   * novo rótulo ficaria nelas para sempre.
+   */
+  selinuxLabel?: boolean;
 }
 
 /**
@@ -452,7 +463,7 @@ export function buildDockerArgs(spec: DockerRunSpec): string[] {
     '--pids-limit=1024',
     '--memory=4g',
     '-v',
-    `${spec.copyDir}:${CONTAINER_WORKDIR}`,
+    `${spec.copyDir}:${CONTAINER_WORKDIR}${spec.selinuxLabel === true ? ':z' : ''}`,
     '-w',
     CONTAINER_WORKDIR,
   ];
@@ -537,6 +548,26 @@ function runProcess(
   });
 }
 
+/**
+ * Docker rootless (daemon rodando sem root): o root do container já é o
+ * usuário do hospedeiro. Passar `--user <uid>` faria o container rodar com um
+ * subuid sem permissão de gravar na cópia. O Podman é tratado à parte
+ * (`--userns=keep-id`). Em caso de dúvida (erro, tempo esgotado), responde
+ * false e mantém o comportamento padrão.
+ */
+export async function isRootlessDocker(docker: DockerCli = DEFAULT_DOCKER, timeoutMs = 5000): Promise<boolean> {
+  if ((docker.runtime ?? 'docker') !== 'docker') {
+    return false;
+  }
+  let out = '';
+  const result = await runProcess(docker.command, [...(docker.baseArgs ?? []), 'info', '--format', '{{json .SecurityOptions}}'], {
+    env: process.env,
+    signal: AbortSignal.timeout(timeoutMs),
+    onOutput: (c) => (out += c),
+  });
+  return result.executado && result.codigoSaida === 0 && out.includes('name=rootless');
+}
+
 function hostUser(): string | undefined {
   // No Linux o bind mount preserva uid/gid: rodar como root deixaria na
   // cópia arquivos que o usuário não consegue apagar. No Docker Desktop
@@ -560,6 +591,15 @@ export class SandboxSession {
   private prepQueue: Promise<unknown> = Promise.resolve();
   /** Nome do container da sessão interativa, se houver um de pé. */
   private interactive: string | undefined;
+
+  /** Usuário do container: o do hospedeiro no Linux, exceto no Docker rootless. */
+  private async containerUser(): Promise<string | undefined> {
+    const user = hostUser();
+    if (user === undefined || (await isRootlessDocker(this.docker))) {
+      return undefined;
+    }
+    return user;
+  }
 
   constructor(
     readonly workspaceDir: string,
@@ -660,7 +700,7 @@ export class SandboxSession {
 
     try {
       const containerName = `repoguard-${crypto.randomBytes(6).toString('hex')}`;
-      const user = hostUser();
+      const user = await this.containerUser();
       const args = buildDockerArgs({
         copyDir: copy.dir,
         image: this.image,
@@ -668,6 +708,7 @@ export class SandboxSession {
         grants: this.grants,
         containerName,
         runtime: this.docker.runtime ?? 'docker',
+        selinuxLabel: process.platform === 'linux',
         ...(user !== undefined ? { hostUser: user } : {}),
       });
 
@@ -720,7 +761,7 @@ export class SandboxSession {
     const copy = await prepared;
 
     const nome = `repoguard-${crypto.randomBytes(6).toString('hex')}`;
-    const user = hostUser();
+    const user = await this.containerUser();
     const args = buildDockerArgs({
       copyDir: copy.dir,
       image: this.image,
@@ -729,6 +770,7 @@ export class SandboxSession {
       containerName: nome,
       detached: true,
       runtime: this.docker.runtime ?? 'docker',
+      selinuxLabel: process.platform === 'linux',
       ...(user !== undefined ? { hostUser: user } : {}),
     });
     const env: NodeJS.ProcessEnv = { ...process.env };
