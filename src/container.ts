@@ -688,6 +688,9 @@ export class SandboxSession {
       return { executado: false, codigoSaida: null, cancelado: false, semRuntime: true, ...(status.motivo !== undefined ? { motivo: status.motivo } : {}) };
     }
 
+    // Antes da fila: nada assíncrono entre a contagem de execução e o docker run.
+    const user = await this.containerUser();
+
     // A contagem de execução sobe dentro da fila, junto com a preparação:
     // assim o próximo comando da fila já vê este como "rodando".
     const prepared = this.prepQueue.then(async () => {
@@ -700,7 +703,6 @@ export class SandboxSession {
 
     try {
       const containerName = `repoguard-${crypto.randomBytes(6).toString('hex')}`;
-      const user = await this.containerUser();
       const args = buildDockerArgs({
         copyDir: copy.dir,
         image: this.image,
@@ -756,12 +758,12 @@ export class SandboxSession {
     if (!status.disponivel) {
       return { ok: false, semRuntime: true, motivo: status.motivo ?? 'Docker indisponível.' };
     }
+    const user = await this.containerUser();
     const prepared = this.prepQueue.then(() => this.prepareCopy(opts));
     this.prepQueue = prepared.catch(() => undefined);
     const copy = await prepared;
 
     const nome = `repoguard-${crypto.randomBytes(6).toString('hex')}`;
-    const user = await this.containerUser();
     const args = buildDockerArgs({
       copyDir: copy.dir,
       image: this.image,
