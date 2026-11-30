@@ -3,7 +3,7 @@
   "displayName": "RepoGuard-Nudge",
   "description": "Contenção por padrão de repositórios externos com liberação informada por análise estática.",
   "version": "0.1.0",
-  "publisher": "repoguard-research",
+  "publisher": "repoguard-nudge",
   "icon": "media/icone-256.png",
   "license": "MIT",
   "private": true,
