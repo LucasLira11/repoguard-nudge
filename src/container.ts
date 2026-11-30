@@ -269,6 +269,17 @@ async function lstatOrUndefined(p: string): Promise<fs.Stats | undefined> {
 }
 
 /**
+ * copyFile preserva as datas no Windows e no macOS, mas não no Linux (a cópia
+ * recebe a hora atual). A sincronização compara mtime, então as datas são
+ * copiadas explicitamente para o comportamento ser o mesmo nos três sistemas.
+ */
+const MTIME_TOLERANCE_MS = 2;
+
+async function preserveTimes(dst: string, srcInfo: fs.Stats): Promise<void> {
+  await fs.promises.utimes(dst, srcInfo.atime, srcInfo.mtime);
+}
+
+/**
  * Envia para a cópia isolada os arquivos editados no workspace desde a
  * última execução. Sentido único: workspace → cópia. Nada volta.
  *
@@ -286,17 +297,6 @@ async function lstatOrUndefined(p: string): Promise<fs.Stats | undefined> {
  * são preservados; arquivos apagados no workspace também continuam na cópia
  * até ela ser recriada.
  */
-/**
- * copyFile preserva as datas no Windows e no macOS, mas não no Linux (a cópia
- * recebe a hora atual). A sincronização compara mtime, então as datas são
- * copiadas explicitamente para o comportamento ser o mesmo nos três sistemas.
- */
-const MTIME_TOLERANCE_MS = 2;
-
-async function preserveTimes(dst: string, srcInfo: fs.Stats): Promise<void> {
-  await fs.promises.utimes(dst, srcInfo.atime, srcInfo.mtime);
-}
-
 export async function syncWorkspace(sourceDir: string, copyDir: string, signal?: AbortSignal): Promise<SyncStats> {
   const stats: SyncStats = { atualizados: 0, linksIgnorados: 0 };
   let arquivos = 0;
