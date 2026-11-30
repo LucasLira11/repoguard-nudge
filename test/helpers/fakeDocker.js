@@ -8,6 +8,19 @@ function fail(message) {
   process.exit(1);
 }
 
+// docker info --format {{json .SecurityOptions}} (detecção do modo rootless)
+if (args[0] === 'info' && args.join(' ').includes('SecurityOptions')) {
+  if (down) {
+    fail('Cannot connect to the Docker daemon');
+  }
+  const opts = ['name=seccomp,profile=builtin'];
+  if (process.env.FAKE_DOCKER_ROOTLESS === '1') {
+    opts.push('name=rootless');
+  }
+  process.stdout.write(JSON.stringify(opts) + '\n');
+  process.exit(0);
+}
+
 // docker version --format {{.Server.Version}}  |  podman info --format {{.Version.Version}}
 if (args[0] === 'version' || args[0] === 'info') {
   if (down) {

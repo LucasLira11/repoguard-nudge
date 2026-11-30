@@ -220,7 +220,7 @@ Este é um projeto acadêmico e a honestidade técnica faz parte dele.
 - **O container tem internet**, porque o `npm install` precisa dela. O que protege é **não haver segredos lá dentro**: o código malicioso só enxerga a cópia do projeto.
 - **A análise estática é contornável.** Por isso ela informa e não defende; a defesa é o container.
 - **Execuções fora do container não são contidas**, só sinalizadas (`tasks.json` com `folderOpen`, `initializeCommand`).
-- **Só Windows** nesta versão. Linux e macOS não foram validados.
+- **Validado no Windows e no Linux** (Ubuntu, com Docker: testes automáticos e sandbox real, como root e como usuário comum). Docker rootless e SELinux são tratados e cobertos por testes automáticos, mas não foram testados em máquina real. macOS não foi validado.
 - **Exige Docker ou Podman.** Sem eles, não há contenção.
 - **Não houve estudo com usuários.** O projeto tem um *modo controle* e um registro de eventos prontos para um experimento entre grupos, mas ele não foi realizado.
 - **Análise mais profunda em JavaScript/TypeScript.** Python e shell têm cobertura menor.

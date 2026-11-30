@@ -85,6 +85,16 @@ Siga o guia oficial da sua distribuição: <https://docs.docker.com/engine/insta
 
 **Atenção:** colocar o seu usuário no grupo `docker` para usá-lo sem `sudo` equivale, na prática, a dar a ele acesso de root à máquina.
 
+Uma alternativa mais segura é o **Docker rootless** (o Docker roda sem root): <https://docs.docker.com/engine/security/rootless/>. O RepoGuard detecta esse modo sozinho e ajusta o usuário do container, sem configuração extra.
+
+### Fedora, RHEL e outras distribuições com SELinux
+
+O RepoGuard já monta a cópia do projeto com o rótulo certo do SELinux (`:z`), então o sandbox funciona sem configuração extra. As **pastas que você liberar** para o container não são re-rotuladas automaticamente, porque o novo rótulo ficaria nelas para sempre. Se o container não conseguir ler uma pasta liberada ("Permission denied"), rode, por sua conta:
+
+```bash
+chcon -Rt container_file_t /caminho/da/pasta
+```
+
 ---
 
 ## Último passo: verificar
