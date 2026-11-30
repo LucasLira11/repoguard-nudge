@@ -214,7 +214,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "jest",
-    "package": "vsce package --skip-license",
+    "package": "vsce package",
     "fixtures:copiar": "node scripts/copy-fixtures.js"
   },
   "dependencies": {

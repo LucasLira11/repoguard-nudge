@@ -10,6 +10,7 @@ import {
   cliFor,
   copyWorkspace,
   imageExists,
+  isRootlessDocker,
   isValidImage,
   pullImage,
   runOnHost,
@@ -322,7 +323,8 @@ describe('SandboxSession com Docker falso', () => {
       apiUrl: string | null;
     };
     const copyDir = session.copia?.dir as string;
-    expect(echoed.args).toContain(`${copyDir}:/workspace`);
+    // No Linux a cópia é montada com :z (rótulo do SELinux).
+    expect(echoed.args).toContain(`${copyDir}:/workspace${process.platform === 'linux' ? ':z' : ''}`);
     expect(echoed.args).toContain('127.0.0.1:3000:3000');
     expect(echoed.apiUrl).toBe('https://api.exemplo');
     expect(copyDir).not.toBe(root);
@@ -439,6 +441,54 @@ describe('Podman', () => {
     const session = new SandboxSession(repo({}), 'node:20-slim', FAKE_PODMAN);
     expect((await session.run('id')).executado).toBe(true);
     await session.dispose();
+  });
+});
+
+describe('Linux: SELinux e Docker rootless', () => {
+  const base = { copyDir: '/tmp/c', image: 'node:20-slim', command: 'id', grants: [], containerName: 'n' };
+
+  it('com SELinux, só a cópia recebe :z; pastas liberadas nunca são re-rotuladas', () => {
+    const args = buildDockerArgs({
+      ...base,
+      selinuxLabel: true,
+      grants: [{ tipo: 'pasta', caminhoHost: '/dados', destino: '/mnt/dados', somenteLeitura: true }],
+    });
+    expect(args).toContain('/tmp/c:/workspace:z');
+    expect(args).toContain('/dados:/mnt/dados:ro');
+    expect(args.join(' ')).not.toContain('/dados:/mnt/dados:ro,z');
+    expect(buildDockerArgs(base)).toContain('/tmp/c:/workspace');
+  });
+
+  it('detecta o Docker rootless pelas opções de segurança do daemon', async () => {
+    expect(await isRootlessDocker(FAKE_DOCKER)).toBe(false);
+    process.env.FAKE_DOCKER_ROOTLESS = '1';
+    try {
+      expect(await isRootlessDocker(FAKE_DOCKER)).toBe(true);
+      // Podman tem caminho próprio (--userns=keep-id): nem consulta.
+      expect(await isRootlessDocker({ ...FAKE_DOCKER, runtime: 'podman' })).toBe(false);
+    } finally {
+      delete process.env.FAKE_DOCKER_ROOTLESS;
+    }
+    expect(await isRootlessDocker({ command: 'repoguard-docker-que-nao-existe' })).toBe(false);
+  });
+
+  (process.platform === 'linux' ? it : it.skip)('no Docker rootless não passa --user (o root do container já é o usuário)', async () => {
+    const runArgs = async (): Promise<string[]> => {
+      const session = new SandboxSession(repo({}), 'node:20-slim', FAKE_DOCKER);
+      let output = '';
+      await session.run('id', { onOutput: (c) => (output += c) });
+      await session.dispose();
+      return (JSON.parse(output.split('\n').find((l) => l.startsWith('{')) as string) as { args: string[] }).args;
+    };
+    expect(await runArgs()).toContain('--user');
+    process.env.FAKE_DOCKER_ROOTLESS = '1';
+    try {
+      const args = await runArgs();
+      expect(args).not.toContain('--user');
+      expect(args).toContain('--security-opt=no-new-privileges');
+    } finally {
+      delete process.env.FAKE_DOCKER_ROOTLESS;
+    }
   });
 });
 

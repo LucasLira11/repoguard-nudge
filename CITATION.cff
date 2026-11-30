@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "Se você usar este software, cite-o com os metadados abaixo."
+title: "RepoGuard-Nudge: contenção por padrão e alertas explicáveis contra desafios técnicos maliciosos em processos seletivos"
+type: software
+license: MIT
+version: 0.1.0
+date-released: "2026-11-30"
+repository-code: "https://github.com/LucasLira11/repoguard-nudge"
+keywords:
+  - software supply chain security
+  - social engineering
+  - containers
+  - static analysis
+  - usable security
+  - visual studio code
+authors:
+  - given-names: Lucas
+    family-names: Lira
+    affiliation: "CEFET/RJ, Campus Nova Friburgo"
+    orcid: "https://orcid.org/0009-0000-8095-328X"
+  - given-names: Mateus
+    family-names: Zebendo
+    affiliation: "CEFET/RJ, Campus Nova Friburgo"
+  - given-names: Nilson Mori
+    family-names: Lazarin
+    affiliation: "CEFET/RJ, Campus Nova Friburgo"
+    orcid: "https://orcid.org/0000-0002-4240-3997"

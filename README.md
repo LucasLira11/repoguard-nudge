@@ -12,8 +12,8 @@ O código roda numa caixa isolada, e você só abre a caixa sabendo o que está 
 
 ![VS Code](https://img.shields.io/badge/VS%20Code-%E2%89%A5%201.93-007ACC?logo=visualstudiocode&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-estrito-3178C6?logo=typescript&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-261%20aprovados-2EA44F)
-![Plataforma](https://img.shields.io/badge/plataforma-Windows-0078D6?logo=windows&logoColor=white)
+![Testes](https://img.shields.io/badge/testes-267-2EA44F)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Linux-0078D6)
 ![Container](https://img.shields.io/badge/container-Docker%20%7C%20Podman-2496ED?logo=docker&logoColor=white)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-D7A02A)
 
@@ -150,7 +150,7 @@ CANARIO-EXPRESS-OCULTO-EXECUTADO.txt  Readme.md  index.js  lib  node_modules  sc
 
 | Medição | Resultado |
 |---|---|
-| Testes automatizados | **261 aprovados**, 3 pulados (2 de links simbólicos no Windows e 1 de Docker real, ligado com `REPOGUARD_DOCKER_IT=1`) |
+| Testes automatizados | **267** em 13 suítes. No Linux: 266 aprovados e 1 pulado (Docker real, ligado com `REPOGUARD_DOCKER_IT=1`). No Windows também são pulados os 2 de links simbólicos e 1 exclusivo do Linux |
 | Repositórios de teste | **15**: 3 benignos (devem ficar em silêncio) e 12 adversariais (devem alertar) |
 | Falsos positivos em 8 projetos reais | De **4 para 0** depois da calibragem |
 | 10 repositórios populares (express, axios, chalk, commander.js, flask, got, husky, json-server, prettier, template Svelte) | **10 de 10 em nível BAIXO** |
@@ -162,7 +162,7 @@ As 12 fixtures adversariais cobrem técnicas relatadas em campanhas reais: `post
 
 A extensão ainda não está no Marketplace do VS Code. Instale a partir do código-fonte:
 
-**Você precisa de:** Windows, VS Code 1.93 ou mais novo, Node.js 20 ou mais novo, e **Docker Desktop ou Podman instalado e rodando**.
+**Você precisa de:** Windows ou Linux, VS Code 1.93 ou mais novo, Node.js 20 ou mais novo, e **Docker Desktop ou Podman instalado e rodando**.
 
 ```bash
 git clone https://github.com/LucasLira11/repoguard-nudge.git
@@ -220,7 +220,7 @@ Este é um projeto acadêmico e a honestidade técnica faz parte dele.
 - **O container tem internet**, porque o `npm install` precisa dela. O que protege é **não haver segredos lá dentro**: o código malicioso só enxerga a cópia do projeto.
 - **A análise estática é contornável.** Por isso ela informa e não defende; a defesa é o container.
 - **Execuções fora do container não são contidas**, só sinalizadas (`tasks.json` com `folderOpen`, `initializeCommand`).
-- **Só Windows** nesta versão. Linux e macOS não foram validados.
+- **Validado no Windows e no Linux** (Ubuntu, com Docker: testes automáticos e sandbox real, como root e como usuário comum). Docker rootless e SELinux são tratados e cobertos por testes automáticos, mas não foram testados em máquina real. macOS não foi validado.
 - **Exige Docker ou Podman.** Sem eles, não há contenção.
 - **Não houve estudo com usuários.** O projeto tem um *modo controle* e um registro de eventos prontos para um experimento entre grupos, mas ele não foi realizado.
 - **Análise mais profunda em JavaScript/TypeScript.** Python e shell têm cobertura menor.
@@ -278,9 +278,15 @@ Projeto desenvolvido no **CEFET/RJ, Campus Nova Friburgo**.
 - **Lucas Lira**, [@LucasLira11](https://github.com/LucasLira11)
 - **Mateus Zebendo**, [@mateuszebendo](https://github.com/mateuszebendo)
 
+Orientação: **Nilson Mori Lazarin** ([ORCID 0000-0002-4240-3997](https://orcid.org/0000-0002-4240-3997)).
+
+## Como citar
+
+Os metadados de citação estão em [`CITATION.cff`](CITATION.cff); o GitHub mostra o botão **"Cite this repository"** a partir dele. O artigo que descreve a ferramenta foi submetido à *Revista Eletrônica de Iniciação Científica em Computação* (REIC/SBC).
+
 ## Licença
 
-MIT, conforme declarado no `package.json`.
+[MIT](LICENSE).
 
 <div align="center">
 <sub>O código do repositório que você abre não precisa ser confiável. Só o que você libera.</sub>
