@@ -26,9 +26,11 @@ npm run compile
 npm test
 ```
 
-O esperado é 261 testes aprovados e 3 pulados:
+São 267 testes. No Linux, o esperado é 266 aprovados e 1 pulado. No Windows são pulados também:
 - os dois testes de link simbólico de arquivo, que exigem privilégio no Windows;
-- a integração com Docker real, que só roda com `REPOGUARD_DOCKER_IT=1`.
+- o teste do Docker rootless, que só existe no Linux.
+
+Em qualquer sistema, a integração com Docker real só roda com `REPOGUARD_DOCKER_IT=1`.
 
 Para rodar também a integração com Docker real, que baixa `node:22` (no PowerShell):
 
