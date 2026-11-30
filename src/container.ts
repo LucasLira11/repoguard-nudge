@@ -229,7 +229,8 @@ export async function copyWorkspace(
         await fs.promises.mkdir(dst);
         await walk(src, dst);
       } else if (entry.isFile()) {
-        const { size } = await fs.promises.lstat(src);
+        const srcInfo = await fs.promises.lstat(src);
+        const size = srcInfo.size;
         stats.arquivos++;
         stats.bytes += size;
         if (stats.arquivos > COPY_LIMITS.maxFiles || stats.bytes > COPY_LIMITS.maxBytes) {
@@ -238,6 +239,7 @@ export async function copyWorkspace(
           );
         }
         await fs.promises.copyFile(src, dst);
+        await preserveTimes(dst, srcInfo);
       }
       // FIFOs, sockets e dispositivos são ignorados.
     }
@@ -284,6 +286,15 @@ async function lstatOrUndefined(p: string): Promise<fs.Stats | undefined> {
  * são preservados; arquivos apagados no workspace também continuam na cópia
  * até ela ser recriada.
  */
+/**
+ * copyFile preserva as datas no Windows e no macOS, mas não no Linux (a cópia
+ * recebe a hora atual). A sincronização compara mtime, então as datas são
+ * copiadas explicitamente para o comportamento ser o mesmo nos três sistemas.
+ */
+async function preserveTimes(dst: string, srcInfo: fs.Stats): Promise<void> {
+  await fs.promises.utimes(dst, srcInfo.atime, srcInfo.mtime);
+}
+
 export async function syncWorkspace(sourceDir: string, copyDir: string, signal?: AbortSignal): Promise<SyncStats> {
   const stats: SyncStats = { atualizados: 0, linksIgnorados: 0 };
   let arquivos = 0;
@@ -343,6 +354,7 @@ export async function syncWorkspace(sourceDir: string, copyDir: string, signal?:
       }
       // EXCL: falha em vez de gravar se algo reaparecer no caminho.
       await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
+      await preserveTimes(dst, srcInfo);
       stats.atualizados++;
     }
   };
