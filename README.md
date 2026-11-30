@@ -273,7 +273,7 @@ src/
 
 ## Autores
 
-Projeto desenvolvido no **CEFET/RJ, Campus Nova Friburgo**.
+Projeto desenvolvido na **UFCIRJ (Universidade Federal de Ciência e Inovação do Rio de Janeiro, antigo CEFET/RJ), Campus Nova Friburgo**.
 
 - **Lucas Lira**, [@LucasLira11](https://github.com/LucasLira11)
 - **Mateus Zebendo**, [@mateuszebendo](https://github.com/mateuszebendo)
